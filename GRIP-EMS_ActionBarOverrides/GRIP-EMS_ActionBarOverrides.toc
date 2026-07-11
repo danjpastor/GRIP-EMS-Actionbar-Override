@@ -1,0 +1,26 @@
+## Interface: 120001, 120005, 120007
+## Title: |cFF00CC66GRIP|r-EMS Actionbar Overrides
+## Notes: Assign GRIP-EMS sequences to actionbar slots with per-spec, per-loadout, and Druid form contexts.
+## Author: Daxomault
+## Version: 1.0.44
+## RequiredDeps: GRIP-EMS
+## SavedVariablesPerCharacter: GRIPEMS_ABO_CHAR
+## IconTexture: Interface\Icons\Ability_Rogue_MasterOfSubtlety
+## Category: Combat
+## Group: GRIP-EMS
+
+Bootstrap.lua
+ActionBarOverrides/API.lua
+ActionBarOverrides/Compat.lua
+ActionBarOverrides/Core.lua
+ActionBarOverrides/SavedVariables.lua
+ActionBarOverrides/ButtonScanner.lua
+ActionBarOverrides/Visuals.lua
+ActionBarOverrides/Assignment.lua
+ActionBarOverrides/DragDrop.lua
+ActionBarOverrides/Picker.lua
+ActionBarOverrides/Bindings.lua
+ActionBarOverrides/Diagnostics.lua
+ActionBarOverrides/KeybindTabIntegration.lua
+Options.lua
+Register.lua
