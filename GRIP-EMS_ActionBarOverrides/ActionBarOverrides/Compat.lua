@@ -188,11 +188,13 @@ function ABO:InstallMacrotextGuards()
     if not (engine and engine.BuildExecuteString) then
         return false
     end
-    self._macrotextGuardsInstalled = true
-    self._origBuildExecuteString = engine.BuildExecuteString
-    engine.BuildExecuteString = function(engineSelf, compiledSteps)
+    local originalBuildExecuteString = engine.BuildExecuteString
+    local hookState = { active = true }
+    self._macrotextHookState = hookState
+    self._origBuildExecuteString = originalBuildExecuteString
+    self._buildExecuteStringWrapper = function(engineSelf, compiledSteps)
         local changedCount = 0
-        if type(compiledSteps) == "table" then
+        if hookState.active and ABO.pluginEnabled and type(compiledSteps) == "table" then
             for _, step in ipairs(compiledSteps) do
                 if type(step) == "table" and type(step.macrotext) == "string" then
                     local cleaned, changed = ABO.SanitizeMacrotextForCastsequence(step.macrotext)
@@ -211,8 +213,10 @@ function ABO:InstallMacrotextGuards()
                 NS:Debug(msg)
             end
         end
-        return ABO._origBuildExecuteString(engineSelf, compiledSteps)
+        return originalBuildExecuteString(engineSelf, compiledSteps)
     end
+    engine.BuildExecuteString = self._buildExecuteStringWrapper
+    self._macrotextGuardsInstalled = true
     if C_Timer and C_Timer.After then
         C_Timer.After(0.1, function()
             if ABO and ABO.RecompileAssignedSequencesForMacrotextGuard then
@@ -223,6 +227,21 @@ function ABO:InstallMacrotextGuards()
         self:RecompileAssignedSequencesForMacrotextGuard()
     end
     return true
+end
+
+function ABO:UninstallMacrotextGuards()
+    if self._macrotextHookState then
+        self._macrotextHookState.active = false
+    end
+    local ems = self:GetEMS()
+    local engine = ems and ems.Engine
+    if engine and self._buildExecuteStringWrapper and engine.BuildExecuteString == self._buildExecuteStringWrapper then
+        engine.BuildExecuteString = self._origBuildExecuteString
+    end
+    self._macrotextGuardsInstalled = nil
+    self._macrotextHookState = nil
+    self._buildExecuteStringWrapper = nil
+    self._macrotextGuardRecompiled = {}
 end
 
 function ABO:InstallCompatibilityBridge()

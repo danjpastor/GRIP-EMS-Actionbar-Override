@@ -643,6 +643,9 @@ function ABO:GetActiveOverrideKeyDisplay(seqName)
 end
 
 function ABO:PatchKeybindCurrentDisplay()
+    if not self.pluginEnabled then
+        return
+    end
     local ems = EMS()
     local KT = ems and ems.KeybindTab
     local KM = ems and ems.KeybindManager
@@ -674,6 +677,9 @@ function ABO:PatchKeybindCurrentDisplay()
 end
 
 function ABO:PatchKeybindSpecOverview()
+    if not self.pluginEnabled then
+        return
+    end
     local ems = EMS()
     local KT = ems and ems.KeybindTab
     if not (KT and KT.specRows and KT.currentSeqName) then
@@ -865,9 +871,9 @@ function ABO:EnsureFormKeybindSection()
         KT.frame:HookScript("OnShow", function()
             -- Collapse before the first visible refresh/reflow pass on reopen.
             ForceFormKeybindsCollapsed("keybind-frame-show")
-            if ABO and ABO.RefreshKeybindTabIntegration then
+            if ABO and ABO.pluginEnabled and ABO.RefreshKeybindTabIntegration then
                 pcall(ABO.RefreshKeybindTabIntegration, ABO)
-            elseif ABO and ABO.ScheduleKeybindTabReflow then
+            elseif ABO and ABO.pluginEnabled and ABO.ScheduleKeybindTabReflow then
                 ABO:ScheduleKeybindTabReflow("keybind-frame-show")
             end
         end)
@@ -883,7 +889,7 @@ function ABO:EnsureFormKeybindSection()
             end)
             parentFrame:HookScript("OnShow", function()
                 ForceFormKeybindsCollapsed("keybind-parent-show")
-                if ABO and ABO.ScheduleKeybindTabReflow then
+                if ABO and ABO.pluginEnabled and ABO.ScheduleKeybindTabReflow then
                     ABO:ScheduleKeybindTabReflow("keybind-parent-show")
                 end
             end)
@@ -982,6 +988,9 @@ function ABO:EnsureFormKeybindSection()
 end
 
 function ABO:UpdateFormKeybindSectionAnchor()
+    if not self.pluginEnabled then
+        return
+    end
     local ems = EMS()
     local KT = ems and ems.KeybindTab
     if not (KT and KT.aboFormSection and KT.petBattleSection and KT.frame) then
@@ -993,6 +1002,9 @@ function ABO:UpdateFormKeybindSectionAnchor()
 end
 
 function ABO:ReflowKeybindTabLayout()
+    if not self.pluginEnabled then
+        return
+    end
     local ems = EMS()
     local KT = ems and ems.KeybindTab
     if not (KT and KT.frame) then
@@ -1048,6 +1060,9 @@ function ABO:ReflowKeybindTabLayout()
 end
 
 function ABO:ScheduleKeybindTabReflow(reason)
+    if not self.pluginEnabled then
+        return
+    end
     self:ReflowKeybindTabLayout()
 
     if not (C_Timer and C_Timer.After) then
@@ -1057,7 +1072,7 @@ function ABO:ScheduleKeybindTabReflow(reason)
     local delays = { 0, 0.05, 0.15 }
     for _, delay in ipairs(delays) do
         C_Timer.After(delay, function()
-            if ABO and ABO.ReflowKeybindTabLayout then
+            if ABO and ABO.pluginEnabled and ABO.ReflowKeybindTabLayout then
                 local ems = EMS()
                 local KT = ems and ems.KeybindTab
                 if KT and KT.frame and KT.frame.IsShown and KT.frame:IsShown() then
@@ -1069,6 +1084,9 @@ function ABO:ScheduleKeybindTabReflow(reason)
 end
 
 function ABO:RefreshFormKeybindSection()
+    if not self.pluginEnabled then
+        return
+    end
     local ems = EMS()
     local KT = ems and ems.KeybindTab
     if not (KT and KT.aboFormSection) then
@@ -1261,6 +1279,9 @@ function ABO:RefreshFormKeybindSection()
 end
 
 function ABO:RefreshKeybindTabIntegration()
+    if not self.pluginEnabled then
+        return
+    end
     local ems = EMS()
     local KT = ems and ems.KeybindTab
     if not (KT and KT.frame and KT.frame.IsShown and KT.frame:IsShown()) then
@@ -1297,7 +1318,7 @@ function ABO:InstallKeybindTabIntegration()
         KT._aboOrigRefreshDisplay = KT.RefreshDisplay
         KT.RefreshDisplay = function(ktSelf, ...)
             KT._aboOrigRefreshDisplay(ktSelf, ...)
-            if ABO and ABO.RefreshKeybindTabIntegration then
+            if ABO and ABO.pluginEnabled and ABO.RefreshKeybindTabIntegration then
                 local ok, err = pcall(ABO.RefreshKeybindTabIntegration, ABO)
                 if not ok and NS and NS.Debug then
                     NS:Debug("Keybind tab integration refresh failed: " .. tostring(err))
@@ -1310,7 +1331,7 @@ function ABO:InstallKeybindTabIntegration()
         KT._aboOrigRefreshSpecOverview = KT.RefreshSpecOverview
         KT.RefreshSpecOverview = function(ktSelf, ...)
             KT._aboOrigRefreshSpecOverview(ktSelf, ...)
-            if ABO and ABO.PatchKeybindSpecOverview then
+            if ABO and ABO.pluginEnabled and ABO.PatchKeybindSpecOverview then
                 local ok, err = pcall(ABO.PatchKeybindSpecOverview, ABO)
                 if not ok and NS and NS.Debug then
                     NS:Debug("ABO Keybinds-by-Spec patch failed: " .. tostring(err))
@@ -1326,7 +1347,7 @@ function ABO:InstallKeybindTabIntegration()
             -- Form Keybinds section starts collapsed on every tab/window open.
             ForceFormKeybindsCollapsed("keybind-tab-show-pre")
             KT._aboOrigShow(ktSelf, ...)
-            if ABO and ABO.RefreshKeybindTabIntegration then
+            if ABO and ABO.pluginEnabled and ABO.RefreshKeybindTabIntegration then
                 local ok, err = pcall(ABO.RefreshKeybindTabIntegration, ABO)
                 if not ok and NS and NS.Debug then
                     NS:Debug("Keybind tab integration show failed: " .. tostring(err))
@@ -1339,7 +1360,7 @@ function ABO:InstallKeybindTabIntegration()
         KT._aboOrigUpdatePetBattleSectionHeight = KT.UpdatePetBattleSectionHeight
         KT.UpdatePetBattleSectionHeight = function(ktSelf, ...)
             KT._aboOrigUpdatePetBattleSectionHeight(ktSelf, ...)
-            if ABO and ABO.RefreshFormKeybindSection then
+            if ABO and ABO.pluginEnabled and ABO.RefreshFormKeybindSection then
                 local ok, err = pcall(function()
                     ABO:RefreshFormKeybindSection()
                 end)
@@ -1354,7 +1375,7 @@ function ABO:InstallKeybindTabIntegration()
         KT._aboOrigUpdatePetBattleSectionAnchor = KT.UpdatePetBattleSectionAnchor
         KT.UpdatePetBattleSectionAnchor = function(ktSelf, ...)
             KT._aboOrigUpdatePetBattleSectionAnchor(ktSelf, ...)
-            if ABO and ABO.ReflowKeybindTabLayout then
+            if ABO and ABO.pluginEnabled and ABO.ReflowKeybindTabLayout then
                 local ok, err = pcall(ABO.ReflowKeybindTabLayout, ABO)
                 if not ok and NS and NS.Debug then
                     NS:Debug("Form keybind section anchor failed: " .. tostring(err))

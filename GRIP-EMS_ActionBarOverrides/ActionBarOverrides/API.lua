@@ -45,11 +45,31 @@ function ABO:IsRestricted()
     return false
 end
 
+local function CacheRuntimeCursors(owner, list)
+    if type(list) ~= "table" then
+        return
+    end
+    owner._sequenceRuntimeCursorCache = owner._sequenceRuntimeCursorCache or {}
+    for _, info in ipairs(list) do
+        if type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+            local step = tonumber(info.currentStep)
+            local stepCount = tonumber(info.stepCount)
+            if step and step > 0 then
+                owner._sequenceRuntimeCursorCache[info.name] = {
+                    step = step,
+                    stepCount = stepCount and stepCount > 0 and stepCount or nil,
+                }
+            end
+        end
+    end
+end
+
 function ABO:GetSequenceListSnapshot()
     local api = self:GetPublicAPI()
     if api and api.GetSequenceList then
         local ok, list = pcall(api.GetSequenceList, api)
         if ok and type(list) == "table" then
+            CacheRuntimeCursors(self, list)
             return list
         end
     end
@@ -59,15 +79,58 @@ function ABO:GetSequenceListSnapshot()
     if engine and engine.GetSequenceList then
         local ok, list = pcall(engine.GetSequenceList, engine)
         if ok and type(list) == "table" then
+            CacheRuntimeCursors(self, list)
             return list
         end
     end
     return {}
 end
 
+function ABO:RecordSequenceRuntimeCursor(seqName, step, stepCount)
+    if type(seqName) ~= "string" or seqName == "" then
+        return false
+    end
+    step = tonumber(step)
+    stepCount = tonumber(stepCount)
+    if not step or step < 1 then
+        return false
+    end
+    self._sequenceRuntimeCursorCache = self._sequenceRuntimeCursorCache or {}
+    self._sequenceRuntimeCursorCache[seqName] = {
+        step = step,
+        stepCount = stepCount and stepCount > 0 and stepCount or nil,
+    }
+    return true
+end
+
+function ABO:GetSequenceRuntimeCursorSnapshot(seqName)
+    if type(seqName) ~= "string" or seqName == "" then
+        return nil, nil
+    end
+    self._sequenceRuntimeCursorCache = self._sequenceRuntimeCursorCache or {}
+    local cached = self._sequenceRuntimeCursorCache[seqName]
+    if cached then
+        return cached.step, cached.stepCount
+    end
+    for _, info in ipairs(self:GetSequenceListSnapshot()) do
+        if type(info) == "table" and info.name == seqName then
+            local step = tonumber(info.currentStep)
+            local stepCount = tonumber(info.stepCount)
+            if step and step > 0 then
+                self:RecordSequenceRuntimeCursor(seqName, step, stepCount)
+                return step, stepCount
+            end
+            break
+        end
+    end
+    return nil, nil
+end
+
 function ABO:InvalidateSequenceCaches(seqName)
     if seqName == nil or seqName == "" then
         self._sequenceStepsSnapshotCache = {}
+        self._authoredStepsSnapshotCache = {}
+        self._sequenceRuntimeCursorCache = {}
         self._stepDetailsCache = {}
         self._autoIconCache = {}
         return
@@ -76,6 +139,12 @@ function ABO:InvalidateSequenceCaches(seqName)
     seqName = tostring(seqName)
     if type(self._sequenceStepsSnapshotCache) == "table" then
         self._sequenceStepsSnapshotCache[seqName] = nil
+    end
+    if type(self._authoredStepsSnapshotCache) == "table" then
+        self._authoredStepsSnapshotCache[seqName] = nil
+    end
+    if type(self._sequenceRuntimeCursorCache) == "table" then
+        self._sequenceRuntimeCursorCache[seqName] = nil
     end
     if type(self._stepDetailsCache) == "table" then
         local prefix = seqName .. "|"
@@ -116,6 +185,46 @@ function ABO:GetSequenceStepsSnapshot(seqName)
     end
 
     self._sequenceStepsSnapshotCache[seqName] = false
+    return nil
+end
+
+function ABO:GetAuthoredStepsSnapshot(seqName)
+    if type(seqName) ~= "string" or seqName == "" then
+        return nil
+    end
+
+    self._authoredStepsSnapshotCache = self._authoredStepsSnapshotCache or {}
+    local cached = self._authoredStepsSnapshotCache[seqName]
+    if cached ~= nil then
+        return cached ~= false and cached or nil
+    end
+
+    local api = self:GetPublicAPI()
+    if api and api.GetAuthoredSteps then
+        local ok, steps = pcall(api.GetAuthoredSteps, api, seqName)
+        if ok and type(steps) == "table" then
+            self._authoredStepsSnapshotCache[seqName] = steps
+            return steps
+        end
+    end
+
+    self._authoredStepsSnapshotCache[seqName] = false
+    return nil
+end
+
+function ABO:GetFirstAuthoredIconSnapshot(seqName)
+    local steps = self:GetAuthoredStepsSnapshot(seqName)
+    if type(steps) ~= "table" then
+        return nil
+    end
+    for _, info in ipairs(steps) do
+        if type(info) == "table" then
+            local icon = info.icon or info.iconID
+            if icon then
+                return icon
+            end
+        end
+    end
     return nil
 end
 

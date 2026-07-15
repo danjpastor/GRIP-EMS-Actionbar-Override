@@ -1,13 +1,13 @@
 # GRIP-EMS Actionbar Overrides
 
-**Current release:** 1.0.44
+**Current release:** 1.0.46
 
 A GRIP-EMS plugin that lets you assign GRIP-EMS sequences to empty actionbar slots without editing GRIP-EMS core files.
 
 ## Requirements
 
-- GRIP-EMS v2.2.0 or newer
-- GRIP-EMS v2.3.0+ recommended for Plugin API v3 integration
+- GRIP-EMS v2.3.7 or newer
+- GRIP-EMS Plugin/Public API v3
 
 ## Features
 
@@ -84,9 +84,11 @@ On first load, the plugin can migrate earlier in-core prototype data from:
 
 ## GRIP-EMS API integration
 
-The plugin uses public GRIP-EMS APIs for sequence lists, sequence metadata, events, plugin settings, step data, macro-stub lookup, plugin-owned slash commands, and UI frame registration when available.
+The plugin targets GRIP-EMS Plugin/Public API v3 and uses public APIs for sequence lists, sequence metadata, events, plugin settings, expanded runtime step data, authored step data, macro-stub lookup, plugin-owned slash commands, and UI frame registration.
 
-A small compatibility bridge remains in `ActionBarOverrides/Compat.lua` for secure execution details the public API does not expose, including routing to existing GRIP-EMS secure sequence buttons, reflecting ABO keybinds in the sequence UI, and drag support from the sequence list.
+Current/next sequence visuals consume the expanded runtime cursor supplied by `SEQUENCE_STEP_ADVANCED` and `GetSequenceList`, matching the execution order returned by `GetSequenceSteps`. The feature-detected `GetAuthoredSteps` API is used as a stable authored-order icon fallback.
+
+A small compatibility bridge remains in `ActionBarOverrides/Compat.lua` for secure execution details the public API still does not expose, including routing to existing GRIP-EMS secure sequence buttons, reflecting ABO keybinds in the sequence UI, and drag support from the sequence list. Private method hooks are restored when the plugin is disabled so they follow the newer GRIP-EMS teardown lifecycle cleanly.
 
 ## Known limits
 
@@ -95,14 +97,12 @@ A small compatibility bridge remains in `ActionBarOverrides/Compat.lua` for secu
 - Other addons that aggressively replace actionbar bindings or pages may need compatibility testing.
 
 
-## Form-switch debug build
+## Form-switch diagnostics
 
-Version 1.0.40 is based on the tested 1.0.33 runtime and adds read-only diagnostics for the in-combat Druid form-switch secure-binding issue.
-
-Commands:
+Read-only diagnostics remain available for validating secure Druid form routing:
 
 - `/gems abo switchdebug on`
-- Reproduce the problem while in combat.
+- Reproduce the form switch while in combat.
 - `/gems abo switchdebug dump`
 - `/gems abo switchdebug off`
 

@@ -355,7 +355,7 @@ function ABO:GetFormSwitchDebugText()
 
     local header = {
         "GRIP-EMS ActionBarOverrides Form Switch Debug",
-        "Version: 1.0.44",
+        "Version: " .. tostring(NS and NS.version or "dev"),
         "Lines: " .. tostring(#state.lines),
         "",
     }

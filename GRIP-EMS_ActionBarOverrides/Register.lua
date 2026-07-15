@@ -54,7 +54,14 @@ function ABO:_SubscribeAPIEvents()
         self:RefreshAssignedSequenceVisuals(seqName, false)
         self:ScheduleRefresh("sequence-updated")
     end)
-    on("SEQUENCE_STEP_ADVANCED", function(seqName)
+    on("SEQUENCE_STEP_ADVANCED", function(seqName, step, numSteps)
+        -- GRIP-EMS 2.3.7 guarantees that both values use the expanded runtime
+        -- domain returned by GetSequenceSteps. Cache that public cursor before
+        -- resolving current/next icons so Priority and Reverse Priority sequences
+        -- cannot drift back to authored-step indexing.
+        if self.RecordSequenceRuntimeCursor then
+            self:RecordSequenceRuntimeCursor(seqName, step, numSteps)
+        end
         self:RefreshAssignedSequenceVisuals(seqName, true)
     end)
     on("KEYBIND_CHANGED", function() self:ScheduleRefresh("keybind-changed") end)
@@ -186,32 +193,58 @@ function ABO:InstallKeybindHooks()
     if self._keybindHooksInstalled or not KM then
         return
     end
-    self._keybindHooksInstalled = true
-    self._origGetKeybind = KM.GetKeybind
-    self._origClearKeybind = KM.ClearKeybind
-    KM.GetKeybind = function(kmSelf, seqName)
+    local originalGetKeybind = KM.GetKeybind
+    local originalClearKeybind = KM.ClearKeybind
+    local hookState = { active = true }
+    self._keybindHookState = hookState
+    self._origGetKeybind = originalGetKeybind
+    self._origClearKeybind = originalClearKeybind
+    self._getKeybindWrapper = function(kmSelf, seqName)
         local key = nil
-        if ABO._origGetKeybind then
-            key = ABO._origGetKeybind(kmSelf, seqName)
+        if originalGetKeybind then
+            key = originalGetKeybind(kmSelf, seqName)
         end
-        if key then
+        if key or not (hookState.active and ABO.pluginEnabled) then
             return key
         end
         return ABO:GetSequenceOverrideKey(seqName)
     end
-    KM.ClearKeybind = function(kmSelf, seqName)
+    self._clearKeybindWrapper = function(kmSelf, seqName)
         local realKey = nil
-        if ABO._origGetKeybind then
-            realKey = ABO._origGetKeybind(kmSelf, seqName)
+        if originalGetKeybind then
+            realKey = originalGetKeybind(kmSelf, seqName)
         end
-        if not realKey and ABO:GetSequenceOverrideKey(seqName) then
+        if hookState.active and ABO.pluginEnabled and not realKey and ABO:GetSequenceOverrideKey(seqName) then
             ABO:ClearOverridesForSequence(seqName)
             return
         end
-        if ABO._origClearKeybind then
-            return ABO._origClearKeybind(kmSelf, seqName)
+        if originalClearKeybind then
+            return originalClearKeybind(kmSelf, seqName)
         end
     end
+    KM.GetKeybind = self._getKeybindWrapper
+    KM.ClearKeybind = self._clearKeybindWrapper
+    self._keybindHooksInstalled = true
+end
+
+function ABO:UninstallKeybindHooks()
+    if self._keybindHookState then
+        self._keybindHookState.active = false
+    end
+    local ems = EMS()
+    local KM = ems and ems.KeybindManager
+    if KM then
+        if self._getKeybindWrapper and KM.GetKeybind == self._getKeybindWrapper then
+            KM.GetKeybind = self._origGetKeybind
+        end
+        if self._clearKeybindWrapper and KM.ClearKeybind == self._clearKeybindWrapper then
+            KM.ClearKeybind = self._origClearKeybind
+        end
+    end
+    self._keybindHooksInstalled = nil
+    self._keybindHookState = nil
+    self._getKeybindWrapper = nil
+    self._clearKeybindWrapper = nil
 end
 
 function ABO:InstallSequenceListHooks()
@@ -223,7 +256,7 @@ function ABO:InstallSequenceListHooks()
     self._sequenceListHooksInstalled = true
     if hooksecurefunc and SL.InitRow then
         hooksecurefunc(SL, "InitRow", function(_, row, data)
-            if ABO and ABO.SetupSequenceListRowDrag then
+            if ABO and ABO.pluginEnabled and ABO.SetupSequenceListRowDrag then
                 ABO:SetupSequenceListRowDrag(row, data)
             end
         end)
@@ -232,7 +265,7 @@ function ABO:InstallSequenceListHooks()
         if orig then
             SL.InitRow = function(slSelf, row, data)
                 orig(slSelf, row, data)
-                if ABO and ABO.SetupSequenceListRowDrag then
+                if ABO and ABO.pluginEnabled and ABO.SetupSequenceListRowDrag then
                     ABO:SetupSequenceListRowDrag(row, data)
                 end
             end
@@ -247,7 +280,11 @@ function ABO:AddSequenceListHint()
     local ems = EMS()
     local SL = ems and ems.SequenceList
     local UI = ems and ems.UI
-    if not (SL and SL.root and SL.scrollBox and UI) or SL.overrideHint then
+    if not (SL and SL.root and SL.scrollBox and UI) then
+        return
+    end
+    if SL.overrideHint then
+        if SL.overrideHint.Show then SL.overrideHint:Show() end
         return
     end
     local anchor = SL.classFilterCheck or SL.searchBox
@@ -350,6 +387,23 @@ function ABO:OnPluginDisable()
     if KT and KT.aboOverrideFrame then
         KT.aboOverrideFrame:Hide()
     end
+    if KT and KT.aboFormSection then
+        KT.aboFormSection:Hide()
+        KT.aboFormSection:SetHeight(0)
+    end
+    local SL = ems and ems.SequenceList
+    if SL and SL.overrideHint and SL.overrideHint.Hide then
+        SL.overrideHint:Hide()
+    end
+    if self.UninstallKeybindHooks then
+        self:UninstallKeybindHooks()
+    end
+    if self.UninstallMacrotextGuards then
+        self:UninstallMacrotextGuards()
+    end
+    if ems and ems.ActionBarOverrides == self then
+        ems.ActionBarOverrides = nil
+    end
     self:ClearLiveBindings()
     for btnName in pairs(self._overlays or {}) do
         self:HideOverlay(btnName)
@@ -367,7 +421,9 @@ function NS:TryRegisterPlugin(reason, quiet)
     end
     if NS.handle then
         ABO:InstallSlashHook()
-        if ABO.InstallCompatibilityBridge then ABO:InstallCompatibilityBridge() end
+        if ABO.pluginEnabled and ABO.InstallCompatibilityBridge then
+            ABO:InstallCompatibilityBridge()
+        end
         return true
     end
     if not (GRIPEMS.API and GRIPEMS.API.RequireVersion and GRIPEMS.API.RegisterPlugin) then
@@ -377,9 +433,9 @@ function NS:TryRegisterPlugin(reason, quiet)
         ABO:InstallSlashHook()
         return false, "api unavailable"
     end
-    local ok, versionReason = GRIPEMS.API:RequireVersion(2)
+    local ok, versionReason = GRIPEMS.API:RequireVersion(3)
     if not ok then
-        NS:Print(versionReason or "GRIP-EMS Plugin API v2 is required.")
+        NS:Print(versionReason or "GRIP-EMS Plugin API v3 is required.")
         ABO:InstallSlashHook()
         return false, versionReason
     end

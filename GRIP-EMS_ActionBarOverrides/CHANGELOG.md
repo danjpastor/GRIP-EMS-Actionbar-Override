@@ -1,3 +1,20 @@
+## 1.0.46 - GRIP-EMS 2.3.7 API Compatibility
+
+### Changed
+
+- Updated the runtime requirement to GRIP-EMS Plugin/Public API v3 and documented GRIP-EMS v2.3.7 as the supported core baseline.
+- Updated current/next visual tracking to consume the expanded runtime step cursor from `SEQUENCE_STEP_ADVANCED` and `GetSequenceList`, matching the execution order returned by `GetSequenceSteps`.
+- Added feature-detected `GetAuthoredSteps` support as the stable authored-order icon fallback before using private editor internals.
+- Made the private `KeybindManager` and `BuildExecuteString` compatibility hooks reversible when the plugin is disabled.
+- Hid plugin-owned Sequence List and Keybind Tab additions during plugin teardown and restored them when re-enabled.
+- Replaced the hard-coded diagnostics version with the installed addon metadata version.
+
+### Compatibility audit
+
+- Verified the secure sequence button attributes and Engine, KeybindManager, SequenceList, and KeybindTab compatibility surfaces used by the addon are still present in GRIP-EMS v2.3.7.
+- Confirmed Druid secure form routing, skyriding pass-through, profile storage, and assignment formats require no migration.
+- No SavedVariables schema or existing override assignment behavior was changed.
+
 ## 1.0.44 - Secure Druid Form State Handler Test
 
 - Replaced the non-firing combat form AttributeTemplate callback with a SecureHandlerStateTemplate.

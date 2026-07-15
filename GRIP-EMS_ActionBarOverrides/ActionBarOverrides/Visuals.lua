@@ -23,6 +23,16 @@ end
 
 
 function ABO._getSequenceButtonStepNumber(seqName, variantIdx)
+    -- GRIP-EMS 2.3.7 exposes currentStep in the same expanded execution domain as
+    -- GetSequenceSteps and SEQUENCE_STEP_ADVANCED. Prefer that public cursor for
+    -- the default button; variant buttons remain on the compatibility path because
+    -- the public API does not expose per-variant cursors yet.
+    if not variantIdx and ABO.GetSequenceRuntimeCursorSnapshot then
+        local publicStep = ABO:GetSequenceRuntimeCursorSnapshot(seqName)
+        if publicStep and publicStep > 0 then
+            return publicStep
+        end
+    end
     local entry = ABO._getSequenceEntry(seqName)
     local target = ABO._resolveSequenceButton(seqName, variantIdx) or (entry and entry.button)
     local step = target and target.GetAttribute and tonumber(target:GetAttribute("step")) or 1
@@ -82,12 +92,7 @@ function ABO._resolvePublicStepDetails(seqName, variantIdx, stepOffset)
         return nil
     end
 
-    local entry = ABO._getSequenceEntry(seqName)
-    local target = ABO._resolveSequenceButton(seqName, nil) or (entry and entry.button)
-    local step = target and target.GetAttribute and tonumber(target:GetAttribute("step")) or 1
-    if not step or step < 1 then
-        step = 1
-    end
+    local step = ABO._getSequenceButtonStepNumber(seqName, nil)
     step = step + (tonumber(stepOffset) or 0)
 
     local stepCount = #steps
@@ -108,7 +113,6 @@ function ABO._resolvePublicStepDetails(seqName, variantIdx, stepOffset)
         spellID = info.spellID,
         spellName = info.spellName,
         icon = info.icon or info.iconID,
-        text = info.macrotext,
     }
 end
 
@@ -224,6 +228,13 @@ function ABO._resolveSequenceIcon(seqName, variantIdx)
     local stepIcon = ABO._resolveStepIcon(seqName, variantIdx, iconMode == "next" and 1 or 0)
     if stepIcon then
         return stepIcon
+    end
+
+    -- GRIP-EMS 2.3.7 adds GetAuthoredSteps. Use its first resolvable authored
+    -- icon as the stable public fallback before reaching into the editor internals.
+    local authoredIcon = ABO.GetFirstAuthoredIconSnapshot and ABO:GetFirstAuthoredIconSnapshot(seqName) or nil
+    if authoredIcon then
+        return authoredIcon
     end
 
     local ems = ABO:GetEMS()

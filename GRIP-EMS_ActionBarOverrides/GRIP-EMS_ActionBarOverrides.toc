@@ -2,8 +2,9 @@
 ## Title: |cFF00CC66GRIP|r-EMS Actionbar Overrides
 ## Notes: Assign GRIP-EMS sequences to actionbar slots with per-spec, per-loadout, and Druid form contexts.
 ## Author: Daxomault
-## Version: 1.0.44
+## Version: 1.0.46
 ## RequiredDeps: GRIP-EMS
+## X-GRIP-EMS-Min-Version: v2.3.7
 ## SavedVariablesPerCharacter: GRIPEMS_ABO_CHAR
 ## IconTexture: Interface\Icons\Ability_Rogue_MasterOfSubtlety
 ## Category: Combat
