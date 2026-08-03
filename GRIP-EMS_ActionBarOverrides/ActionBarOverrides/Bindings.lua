@@ -131,8 +131,16 @@ function ABO:BuildFormCombatMatrices()
         return token, buttonName
     end
 
-    local function getKeys(buttonName, assignment)
-        local btn = buttonName and _G[buttonName] or nil
+    local activeButtons = ABO:GetActionButtons()
+
+    local function getKeys(storageKey, buttonName, assignment)
+        -- Prefer the current provider's equivalent button. The original frame
+        -- may still exist hidden after switching action-bar addons, but its
+        -- binding command may no longer be the active click route.
+        local info = ABO._findActionButtonInfoForAssignment
+            and ABO._findActionButtonInfoForAssignment(storageKey, assignment, activeButtons)
+            or nil
+        local btn = info and info.frame or (buttonName and _G[buttonName] or nil)
         local keys = btn and ABO._getKeysForButton(btn) or {}
         if #keys == 0 and assignment.keybind then
             keys = { assignment.keybind }
@@ -165,7 +173,7 @@ function ABO:BuildFormCombatMatrices()
         if type(assignment) == "table" and assignment.seqName then
             local token, buttonName = resolveToken(storageKey, assignment)
             if token and matrices[token] then
-                local keys = getKeys(buttonName, assignment)
+                local keys = getKeys(storageKey, buttonName, assignment)
                 for _, key in ipairs(keys) do
                     if key and not explicit[key] then
                         managedKeys[key] = true

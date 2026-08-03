@@ -55,7 +55,7 @@ function ABO:_SubscribeAPIEvents()
         self:ScheduleRefresh("sequence-updated")
     end)
     on("SEQUENCE_STEP_ADVANCED", function(seqName, step, numSteps)
-        -- GRIP-EMS 2.3.7 guarantees that both values use the expanded runtime
+        -- GRIP-EMS Public API v3 guarantees that both values use the expanded runtime
         -- domain returned by GetSequenceSteps. Cache that public cursor before
         -- resolving current/next icons so Priority and Reverse Priority sequences
         -- cannot drift back to authored-step indexing.
@@ -460,14 +460,54 @@ function NS:TryRegisterPlugin(reason, quiet)
     return true
 end
 
+local ACTION_BAR_PROVIDER_ADDONS = {
+    ElvUI = true,
+    EllesmereUI = true,
+    EllesmereUIActionBars = true,
+    Bartender4 = true,
+    Dominos = true,
+}
+
+local function ScheduleActionBarProviderRefresh(addonName)
+    if not (C_Timer and C_Timer.After) then
+        if ABO.pluginEnabled and ABO.ScheduleRefresh then
+            ABO:ScheduleRefresh("actionbar-provider-loaded:" .. tostring(addonName), 0)
+        end
+        return
+    end
+    -- Some replacement bars construct their secure buttons during the final
+    -- addon-loaded callback or shortly after PLAYER_LOGIN. Scan once immediately
+    -- and once after initialization settles so overlays/hooks attach to the real
+    -- provider frames without requiring /reload.
+    C_Timer.After(0, function()
+        if ABO.pluginEnabled and ABO.ScheduleRefresh then
+            ABO:ScheduleRefresh("actionbar-provider-loaded:" .. tostring(addonName), 0)
+        end
+    end)
+    C_Timer.After(1, function()
+        if ABO.pluginEnabled and ABO.ScheduleRefresh then
+            ABO:ScheduleRefresh("actionbar-provider-settled:" .. tostring(addonName), 0)
+        end
+    end)
+end
+
 local retryFrame = CreateFrame("Frame")
 retryFrame:RegisterEvent("ADDON_LOADED")
 retryFrame:RegisterEvent("PLAYER_LOGIN")
 retryFrame:SetScript("OnEvent", function(_, event, addonName)
-    if event == "ADDON_LOADED" and addonName ~= "GRIP-EMS" and addonName ~= ADDON_NAME then
+    if event == "ADDON_LOADED" then
+        if addonName == "GRIP-EMS" or addonName == ADDON_NAME then
+            NS:TryRegisterPlugin(event, true)
+            return
+        end
+        if ACTION_BAR_PROVIDER_ADDONS[addonName] then
+            NS:TryRegisterPlugin(event, true)
+            ScheduleActionBarProviderRefresh(addonName)
+        end
         return
     end
     NS:TryRegisterPlugin(event, true)
+    ScheduleActionBarProviderRefresh("PLAYER_LOGIN")
 end)
 
 NS:TryRegisterPlugin("file-load", true)

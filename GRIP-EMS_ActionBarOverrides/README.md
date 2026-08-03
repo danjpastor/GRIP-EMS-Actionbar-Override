@@ -1,27 +1,40 @@
 # GRIP-EMS Actionbar Overrides
 
-**Current release:** 1.0.46
+**Current release:** 1.0.49
 
 A GRIP-EMS plugin that lets you assign GRIP-EMS sequences to empty actionbar slots without editing GRIP-EMS core files.
 
 ## Requirements
 
-- GRIP-EMS v2.3.7 or newer
+- GRIP-EMS v2.3.7 or newer (latest published release reviewed: v2.3.16)
 - GRIP-EMS Plugin/Public API v3
 
 ## Features
 
 - Right-click an empty actionbar slot to assign a GRIP-EMS sequence.
+- First-class action-button discovery and key routing for Blizzard, ElvUI, and EllesmereUI Action Bars, with existing Bartender4 compatibility retained.
 - Drag a sequence from the GRIP-EMS sequence list onto an empty actionbar slot.
 - Global, per-specialization, and per-talent-loadout override profiles.
 - Druid-only independent Human/Caster, Cat Form, Bear Form, and Moonkin Form contexts.
 - Secure actionbar key routing with modifier-variant support.
-- Current/next/fixed sequence icons, cooldown swipe, usability dimming, range tint, pressed glow, labels, and tooltips.
+- Current/next/fixed sequence icons, normal/charge/loss-of-control cooldown swipes, usability dimming, range tint, pressed glow, labels, and tooltips.
 - A native-style **Form Keybinds** section in the GRIP-EMS Keybind tab for reviewing and clearing inactive Druid form bindings.
 - ABO bindings shown in **Keybinds by Spec** and form labels shown in **Current Keybind** when applicable.
 - Diagnostic and repair commands.
 - Defensive `/castsequence` and `/castrandom` cleanup for empty comma entries.
 - Cached sequence visual data to reduce refresh cost on large or complex sequences.
+
+
+## Third-party action bars
+
+ABO detects the active player action-bar provider and attaches only to that provider's secure buttons, avoiding overlays and bindings on hidden Blizzard duplicates.
+
+- **ElvUI:** Bars 1-10 and retail bars 13-15, using ElvUI's current binding-command map.
+- **EllesmereUI Action Bars:** Secure `EABButton` frames, the paged main bar, custom Bar 9/10 bindings, and retail action pages 13-15.
+- **Bartender4:** Existing click-button compatibility remains available.
+- **Blizzard:** Used automatically when no supported replacement provider is active.
+
+Equivalent physical action pages receive a canonical identity. This allows existing assignments to continue working after switching between supported providers where both addons expose the same action page and button. The original SavedVariables records are left intact until the assignment is edited or cleared.
 
 ## Druid form behavior
 
@@ -94,7 +107,7 @@ A small compatibility bridge remains in `ActionBarOverrides/Compat.lua` for secu
 
 - Form Keybinds are intentionally limited to Druids for now.
 - Secure binding changes cannot be rebuilt during combat; the skyriding pass-through design avoids that for the supported skyriding transition path.
-- Other addons that aggressively replace actionbar bindings or pages may need compatibility testing.
+- Action-bar addons outside the explicitly supported providers may still need compatibility testing, especially when they create private secure buttons or custom binding commands.
 
 
 ## Form-switch diagnostics

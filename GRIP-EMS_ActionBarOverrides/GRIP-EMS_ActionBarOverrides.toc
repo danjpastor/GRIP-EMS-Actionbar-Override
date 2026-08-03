@@ -1,10 +1,11 @@
-## Interface: 120001, 120005, 120007
+## Interface: 120001, 120005, 120007, 120100
 ## Title: |cFF00CC66GRIP|r-EMS Actionbar Overrides
-## Notes: Assign GRIP-EMS sequences to actionbar slots with per-spec, per-loadout, and Druid form contexts.
+## Notes: Assign GRIP-EMS sequences to Blizzard, ElvUI, EllesmereUI, and compatible action bars.
 ## Author: Daxomault
-## Version: 1.0.46
+## Version: 1.0.49
 ## RequiredDeps: GRIP-EMS
 ## X-GRIP-EMS-Min-Version: v2.3.7
+## X-GRIP-EMS-Reviewed-Version: v2.3.16
 ## SavedVariablesPerCharacter: GRIPEMS_ABO_CHAR
 ## IconTexture: Interface\Icons\Ability_Rogue_MasterOfSubtlety
 ## Category: Combat

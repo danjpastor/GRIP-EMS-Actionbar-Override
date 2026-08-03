@@ -5,22 +5,10 @@ local L = LibStub("AceLocale-3.0"):GetLocale("GRIP-EMS", true)
 local ABO = NS.ActionBarOverrides
 
 function ABO._detectActionBarProvider()
-    local loaded = {}
-    if C_AddOns and C_AddOns.IsAddOnLoaded then
-        if C_AddOns.IsAddOnLoaded("ElvUI") then
-            loaded[#loaded + 1] = "ElvUI"
-        end
-        if C_AddOns.IsAddOnLoaded("Bartender4") then
-            loaded[#loaded + 1] = "Bartender4"
-        end
-        if C_AddOns.IsAddOnLoaded("Dominos") then
-            loaded[#loaded + 1] = "Dominos"
-        end
+    if ABO._getActiveActionBarProviderLabel then
+        return ABO._getActiveActionBarProviderLabel()
     end
-    if #loaded == 0 then
-        return "Blizzard/default-compatible"
-    end
-    return table.concat(loaded, ", ")
+    return "Blizzard"
 end
 
 function ABO._countTable(t)
@@ -536,6 +524,8 @@ function ABO:GetDiagnosticReport()
             local _context, btnName = ABO._splitAssignmentStorageKey(storageKey)
             btnName = assignment.buttonName or btnName or storageKey
             local info = buttonsByName[btnName]
+                or (ABO._findActionButtonInfoForAssignment
+                    and ABO._findActionButtonInfoForAssignment(storageKey, assignment, buttons))
             if not info then
                 missingButtons = missingButtons + 1
             else
@@ -593,7 +583,7 @@ function ABO:ResetOverrideVisuals()
         ABO:PrintMessage("Actionbar Override visuals can only be reset out of combat.")
         return
     end
-    for _, info in ipairs(self:GetActionButtons()) do
+    for _, info in ipairs(activeButtons) do
         ABO._clearButtonOverrideVisual(info.frame)
     end
     for name in pairs(self._overlays or {}) do
@@ -622,8 +612,9 @@ function ABO:Repair()
     end
     local sv = ABO._ensureSV()
     local overrides = ABO._getSlotOverrides(sv, true) or {}
+    local activeButtons = self:GetActionButtons()
     local buttonsByName = {}
-    for _, info in ipairs(self:GetActionButtons()) do
+    for _, info in ipairs(activeButtons) do
         buttonsByName[info.name] = info
     end
     local removed = 0
@@ -631,7 +622,12 @@ function ABO:Repair()
     for storageKey, assignment in pairs(overrides) do
         local _context, btnName = ABO._splitAssignmentStorageKey(storageKey)
         btnName = type(assignment) == "table" and (assignment.buttonName or btnName) or btnName
-        if type(assignment) ~= "table" or not assignment.seqName or not buttonsByName[btnName] or not ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx) then
+        local activeButton = type(assignment) == "table" and (
+            buttonsByName[btnName]
+            or (ABO._findActionButtonInfoForAssignment
+                and ABO._findActionButtonInfoForAssignment(storageKey, assignment, activeButtons))
+        ) or nil
+        if type(assignment) ~= "table" or not assignment.seqName or not activeButton or not ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx) then
             if type(assignment) == "table" and assignment.seqName then
                 affected[assignment.seqName] = true
             end
@@ -844,6 +840,13 @@ function ABO:Init()
     frame:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
     frame:RegisterEvent("SPELL_UPDATE_USABLE")
     frame:RegisterEvent("SPELL_UPDATE_CHARGES")
+    if frame.RegisterUnitEvent then
+        frame:RegisterUnitEvent("LOSS_OF_CONTROL_ADDED", "player")
+        frame:RegisterUnitEvent("LOSS_OF_CONTROL_UPDATE", "player")
+    else
+        frame:RegisterEvent("LOSS_OF_CONTROL_ADDED")
+        frame:RegisterEvent("LOSS_OF_CONTROL_UPDATE")
+    end
     frame:RegisterEvent("PLAYER_TARGET_CHANGED")
     frame:RegisterEvent("UNIT_POWER_UPDATE")
     frame:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
@@ -1037,6 +1040,8 @@ function ABO:Init()
             or event == "ACTIONBAR_UPDATE_COOLDOWN"
             or event == "SPELL_UPDATE_USABLE"
             or event == "SPELL_UPDATE_CHARGES"
+            or event == "LOSS_OF_CONTROL_ADDED"
+            or event == "LOSS_OF_CONTROL_UPDATE"
             or event == "PLAYER_TARGET_CHANGED"
             or event == "UNIT_POWER_UPDATE"
             or event == "ACTIONBAR_UPDATE_STATE"

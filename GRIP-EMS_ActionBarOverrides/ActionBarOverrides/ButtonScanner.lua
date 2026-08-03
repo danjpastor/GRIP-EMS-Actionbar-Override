@@ -245,6 +245,212 @@ local DEFAULT_BUTTON_COMMANDS = {
     MultiBar7Button = "MULTIACTIONBAR7BUTTON",
 }
 
+local BLIZZARD_BUTTON_PAGES = {
+    ActionButton = "main",
+    MultiBarBottomLeftButton = 6,
+    MultiBarBottomRightButton = 5,
+    MultiBarRightButton = 3,
+    MultiBarLeftButton = 4,
+    MultiBar5Button = 13,
+    MultiBar6Button = 14,
+    MultiBar7Button = 15,
+}
+
+-- ElvUI's current action-bar module exposes bars 1-10 and the three newer
+-- retail bars 13-15. bindPrefix mirrors ElvUI's barDefaults.bindButtons so
+-- ABO can discover the user's keys without depending on LibActionButton internals.
+local ELVUI_BAR_MAP = {
+    [1] = { page = "main", bindPrefix = "ACTIONBUTTON" },
+    [2] = { page = 2, bindPrefix = "ELVUIBAR2BUTTON" },
+    [3] = { page = 3, bindPrefix = "MULTIACTIONBAR3BUTTON" },
+    [4] = { page = 4, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+    [5] = { page = 5, bindPrefix = "MULTIACTIONBAR2BUTTON" },
+    [6] = { page = 6, bindPrefix = "MULTIACTIONBAR1BUTTON" },
+    [7] = { page = 7, bindPrefix = "ELVUIBAR7BUTTON" },
+    [8] = { page = 8, bindPrefix = "ELVUIBAR8BUTTON" },
+    [9] = { page = 9, bindPrefix = "ELVUIBAR9BUTTON" },
+    [10] = { page = 10, bindPrefix = "ELVUIBAR10BUTTON" },
+    [13] = { page = 13, bindPrefix = "MULTIACTIONBAR5BUTTON" },
+    [14] = { page = 14, bindPrefix = "MULTIACTIONBAR6BUTTON" },
+    [15] = { page = 15, bindPrefix = "MULTIACTIONBAR7BUTTON" },
+}
+
+-- EllesmereUI Action Bars names its secure buttons by their authored action
+-- slot. These ranges and binding prefixes mirror its BAR_CONFIG/BINDING_MAP.
+-- The first twelve buttons are the paged main bar; the remaining ranges are
+-- stable pages even though Ellesmere's visible bar labels use a different order.
+local ELLESMERE_SLOT_MAP = {
+    { first = 1, last = 12, page = "main", bindPrefix = "ACTIONBUTTON" },
+    { first = 13, last = 24, page = 2, bindPrefix = "EUI_BAR9_BUTTON" },
+    { first = 25, last = 36, page = 3, bindPrefix = "MULTIACTIONBAR3BUTTON" },
+    { first = 37, last = 48, page = 4, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+    { first = 49, last = 60, page = 5, bindPrefix = "MULTIACTIONBAR2BUTTON" },
+    { first = 61, last = 72, page = 6, bindPrefix = "MULTIACTIONBAR1BUTTON" },
+    { first = 109, last = 120, page = 10, bindPrefix = "EUI_BAR10_BUTTON" },
+    { first = 145, last = 156, page = 13, bindPrefix = "MULTIACTIONBAR5BUTTON" },
+    { first = 157, last = 168, page = 14, bindPrefix = "MULTIACTIONBAR6BUTTON" },
+    { first = 169, last = 180, page = 15, bindPrefix = "MULTIACTIONBAR7BUTTON" },
+}
+
+local BLIZZARD_BUTTON_PREFIXES = {
+    "ActionButton",
+    "MultiBarBottomLeftButton",
+    "MultiBarBottomRightButton",
+    "MultiBarRightButton",
+    "MultiBarLeftButton",
+    "MultiBar5Button",
+    "MultiBar6Button",
+    "MultiBar7Button",
+}
+
+local ELVUI_BAR_IDS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15 }
+
+local function AddOnIsLoaded(addonName)
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, addonName)
+        if ok then
+            return loaded and true or false
+        end
+    end
+    if _G.IsAddOnLoaded then
+        local ok, loaded = pcall(_G.IsAddOnLoaded, addonName)
+        if ok then
+            return loaded and true or false
+        end
+    end
+    return false
+end
+
+local function CanonicalButtonID(page, index)
+    index = tonumber(index)
+    if not (page and index and index >= 1 and index <= 12) then
+        return nil
+    end
+    if page == "main" then
+        return "main:" .. tostring(index)
+    end
+    return "page:" .. tostring(page) .. ":" .. tostring(index)
+end
+
+local function GetEllesmereSlotInfo(buttonNumber)
+    buttonNumber = tonumber(buttonNumber)
+    if not buttonNumber then
+        return nil
+    end
+    for _, info in ipairs(ELLESMERE_SLOT_MAP) do
+        if buttonNumber >= info.first and buttonNumber <= info.last then
+            return info, buttonNumber - info.first + 1
+        end
+    end
+    return nil
+end
+
+function ABO._getKnownActionButtonInfo(btnOrName, slot)
+    local name = type(btnOrName) == "string" and btnOrName or ABO._getButtonName(btnOrName)
+    if not name then
+        return nil
+    end
+
+    for prefix, page in pairs(BLIZZARD_BUTTON_PAGES) do
+        local index = tonumber(name:match("^" .. prefix .. "(%d+)$"))
+        if index then
+            return {
+                provider = "blizzard",
+                canonicalID = CanonicalButtonID(page, index),
+                bindingCommand = (DEFAULT_BUTTON_COMMANDS[prefix] or "") .. tostring(index),
+                page = page,
+                index = index,
+            }
+        end
+    end
+
+    local elvBar, elvIndex = name:match("^ElvUI_Bar(%d+)Button(%d+)$")
+    elvBar, elvIndex = tonumber(elvBar), tonumber(elvIndex)
+    local elvInfo = elvBar and ELVUI_BAR_MAP[elvBar]
+    if elvInfo and elvIndex then
+        return {
+            provider = "elvui",
+            canonicalID = CanonicalButtonID(elvInfo.page, elvIndex),
+            bindingCommand = elvInfo.bindPrefix .. tostring(elvIndex),
+            page = elvInfo.page,
+            index = elvIndex,
+        }
+    end
+
+    local eabNumber = tonumber(name:match("^EABButton(%d+)$"))
+    if eabNumber then
+        local eabInfo, eabIndex = GetEllesmereSlotInfo(eabNumber)
+        if eabInfo then
+            return {
+                provider = "ellesmere",
+                canonicalID = CanonicalButtonID(eabInfo.page, eabIndex),
+                bindingCommand = eabInfo.bindPrefix .. tostring(eabIndex),
+                page = eabInfo.page,
+                index = eabIndex,
+            }
+        end
+    end
+
+    -- Bartender's frame numbering has historically mirrored its action-button
+    -- IDs. Keep its existing click-binding support and provide a best-effort
+    -- canonical identity for profile portability when the mapping is unambiguous.
+    local btIndex = tonumber(name:match("^BT4Button(%d+)$"))
+    if btIndex then
+        local page = btIndex <= 12 and "main" or math.floor((btIndex - 1) / 12) + 1
+        local index = ((btIndex - 1) % 12) + 1
+        return {
+            provider = "bartender4",
+            canonicalID = CanonicalButtonID(page, index),
+            page = page,
+            index = index,
+        }
+    end
+
+    return nil
+end
+
+function ABO._getCanonicalButtonID(btnOrName, slot)
+    local info = ABO._getKnownActionButtonInfo(btnOrName, slot)
+    return info and info.canonicalID or nil
+end
+
+function ABO._getAssignmentCanonicalID(storageKey, assignment)
+    if type(assignment) ~= "table" then
+        return nil
+    end
+    if type(assignment.canonicalID) == "string" and assignment.canonicalID ~= "" then
+        return assignment.canonicalID
+    end
+    local parsedName
+    if ABO._splitAssignmentStorageKey then
+        local _context
+        _context, parsedName = ABO._splitAssignmentStorageKey(storageKey)
+    end
+    local buttonName = assignment.buttonName or parsedName
+    return ABO._getCanonicalButtonID(buttonName, assignment.slot)
+end
+
+function ABO._getActiveActionBarProvider()
+    -- Prefer actual replacement frames over addon-loaded flags. Both ElvUI and
+    -- Ellesmere can be installed with their action-bar module disabled, in which
+    -- case their replacement buttons are not the active click targets.
+    if _G.EABButton1 and (AddOnIsLoaded("EllesmereUIActionBars") or AddOnIsLoaded("EllesmereUI") or _G.EllesmereUI) then
+        return "ellesmere", "EllesmereUI Action Bars"
+    end
+    if _G.ElvUI_Bar1Button1 and (AddOnIsLoaded("ElvUI") or _G.ElvUI) then
+        return "elvui", "ElvUI"
+    end
+    if _G.BT4Button1 and AddOnIsLoaded("Bartender4") then
+        return "bartender4", "Bartender4"
+    end
+    return "blizzard", "Blizzard"
+end
+
+function ABO._getActiveActionBarProviderLabel()
+    local _providerID, label = ABO._getActiveActionBarProvider()
+    return label or "Blizzard"
+end
+
 function ABO._getBindingCommandsForButton(btn)
     local commands, seen = {}, {}
     if not btn or not btn.GetName then
@@ -272,12 +478,9 @@ function ABO._getBindingCommandsForButton(btn)
         end
     end
 
-    for prefix, commandPrefix in pairs(DEFAULT_BUTTON_COMMANDS) do
-        local idx = name:match("^" .. prefix .. "(%d+)$")
-        if idx then
-            ABO._addUniqueCommand(commands, seen, commandPrefix .. idx)
-            break
-        end
+    local knownInfo = ABO._getKnownActionButtonInfo(btn, ABO._getButtonSlot(btn))
+    if knownInfo and knownInfo.bindingCommand then
+        ABO._addUniqueCommand(commands, seen, knownInfo.bindingCommand)
     end
 
     return commands
@@ -305,7 +508,7 @@ function ABO._getKeysForButton(btn)
     return keys
 end
 
-function ABO._addButton(results, seenFrames, btn)
+function ABO._addButton(results, seenFrames, btn, providerID)
     if not (btn and btn.GetName) then
         return
     end
@@ -317,42 +520,107 @@ function ABO._addButton(results, seenFrames, btn)
     if not slot then
         return
     end
+    local knownInfo = ABO._getKnownActionButtonInfo(btn, slot)
     seenFrames[name] = true
-    results[#results + 1] = { frame = btn, slot = slot, name = name }
+    results[#results + 1] = {
+        frame = btn,
+        slot = slot,
+        name = name,
+        provider = providerID or (knownInfo and knownInfo.provider) or "unknown",
+        canonicalID = knownInfo and knownInfo.canonicalID or nil,
+    }
+end
+
+local function ScanBlizzardButtons(results, seenFrames)
+    for _, prefix in ipairs(BLIZZARD_BUTTON_PREFIXES) do
+        for i = 1, 12 do
+            ABO._addButton(results, seenFrames, _G[prefix .. i], "blizzard")
+        end
+    end
+end
+
+local function ScanElvUIButtons(results, seenFrames)
+    for _, bar in ipairs(ELVUI_BAR_IDS) do
+        for index = 1, 12 do
+            ABO._addButton(results, seenFrames, _G["ElvUI_Bar" .. bar .. "Button" .. index], "elvui")
+        end
+    end
+end
+
+local function ScanEllesmereButtons(results, seenFrames)
+    for _, range in ipairs(ELLESMERE_SLOT_MAP) do
+        for buttonNumber = range.first, range.last do
+            ABO._addButton(results, seenFrames, _G["EABButton" .. buttonNumber], "ellesmere")
+        end
+    end
+end
+
+local function ScanBartenderButtons(results, seenFrames)
+    -- Retain the existing supported range. Bartender creates only the frames the
+    -- user configured, so missing IDs are harmless.
+    for i = 1, 120 do
+        ABO._addButton(results, seenFrames, _G["BT4Button" .. i], "bartender4")
+    end
 end
 
 function ABO:GetActionButtons()
     local results, seenFrames = {}, {}
+    local providerID = ABO._getActiveActionBarProvider()
 
-    local patterns = {
-        "ActionButton",
-        "MultiBarBottomLeftButton",
-        "MultiBarBottomRightButton",
-        "MultiBarRightButton",
-        "MultiBarLeftButton",
-        "MultiBar5Button",
-        "MultiBar6Button",
-        "MultiBar7Button",
-    }
-    for _, prefix in ipairs(patterns) do
-        for i = 1, 12 do
-            ABO._addButton(results, seenFrames, _G[prefix .. i])
-        end
+    if providerID == "ellesmere" then
+        ScanEllesmereButtons(results, seenFrames)
+    elseif providerID == "elvui" then
+        ScanElvUIButtons(results, seenFrames)
+    elseif providerID == "bartender4" then
+        ScanBartenderButtons(results, seenFrames)
+    else
+        ScanBlizzardButtons(results, seenFrames)
     end
 
-    if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("ElvUI") then
-        for bar = 1, 10 do
-            for slot = 1, 12 do
-                ABO._addButton(results, seenFrames, _G["ElvUI_Bar" .. bar .. "Button" .. slot])
-            end
-        end
-    end
-
-    if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Bartender4") then
-        for i = 1, 120 do
-            ABO._addButton(results, seenFrames, _G["BT4Button" .. i])
-        end
+    -- If a replacement addon has loaded but has not finished constructing its
+    -- buttons yet, keep the addon functional on the Blizzard bar and let the
+    -- delayed ADDON_LOADED/PLAYER_LOGIN refresh switch providers afterward.
+    if #results == 0 and providerID ~= "blizzard" then
+        ScanBlizzardButtons(results, seenFrames)
     end
 
     return results
+end
+
+function ABO._findActionButtonInfoByCanonicalID(canonicalID, buttons)
+    if type(canonicalID) ~= "string" or canonicalID == "" then
+        return nil
+    end
+    buttons = buttons or ABO:GetActionButtons()
+    for _, info in ipairs(buttons) do
+        if info.canonicalID == canonicalID then
+            return info
+        end
+    end
+    return nil
+end
+
+function ABO._findActionButtonInfoForAssignment(storageKey, assignment, buttons)
+    if type(assignment) ~= "table" then
+        return nil
+    end
+    buttons = buttons or ABO:GetActionButtons()
+    local canonicalID = ABO._getAssignmentCanonicalID(storageKey, assignment)
+    local canonicalMatch = ABO._findActionButtonInfoByCanonicalID(canonicalID, buttons)
+    if canonicalMatch then
+        return canonicalMatch
+    end
+
+    local parsedName
+    if ABO._splitAssignmentStorageKey then
+        local _context
+        _context, parsedName = ABO._splitAssignmentStorageKey(storageKey)
+    end
+    local buttonName = assignment.buttonName or parsedName
+    for _, info in ipairs(buttons) do
+        if info.name == buttonName then
+            return info
+        end
+    end
+    return nil
 end

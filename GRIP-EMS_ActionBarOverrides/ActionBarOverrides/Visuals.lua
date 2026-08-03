@@ -23,7 +23,7 @@ end
 
 
 function ABO._getSequenceButtonStepNumber(seqName, variantIdx)
-    -- GRIP-EMS 2.3.7 exposes currentStep in the same expanded execution domain as
+    -- GRIP-EMS Public API v3 exposes currentStep in the same expanded execution domain as
     -- GetSequenceSteps and SEQUENCE_STEP_ADVANCED. Prefer that public cursor for
     -- the default button; variant buttons remain on the compatibility path because
     -- the public API does not expose per-variant cursors yet.
@@ -230,7 +230,7 @@ function ABO._resolveSequenceIcon(seqName, variantIdx)
         return stepIcon
     end
 
-    -- GRIP-EMS 2.3.7 adds GetAuthoredSteps. Use its first resolvable authored
+    -- GRIP-EMS Public API v3 exposes GetAuthoredSteps. Use its first resolvable authored
     -- icon as the stable public fallback before reaching into the editor internals.
     local authoredIcon = ABO.GetFirstAuthoredIconSnapshot and ABO:GetFirstAuthoredIconSnapshot(seqName) or nil
     if authoredIcon then
@@ -642,6 +642,73 @@ function ABO._getCurrentStepSpell(seqName, variantIdx)
     return details and details.spellName or nil
 end
 
+function ABO._isSecretValue(value)
+    if type(value) == "nil" or not issecretvalue then
+        return false
+    end
+    local ok, secret = pcall(issecretvalue, value)
+    return ok and secret == true
+end
+
+function ABO._coerceSafeBoolean(value)
+    local valueType = type(value)
+    if valueType == "nil" or ABO._isSecretValue(value) then
+        return nil
+    end
+    if valueType == "boolean" then
+        return value
+    elseif valueType == "number" then
+        return value ~= 0
+    end
+    return nil
+end
+
+function ABO._getSpellDurationObjectCompat(apiName, spellName, ...)
+    if not spellName or spellName == "" or not (C_Spell and type(C_Spell[apiName]) == "function") then
+        return nil
+    end
+    local ok, durationObject = pcall(C_Spell[apiName], spellName, ...)
+    if ok and durationObject ~= nil then
+        return durationObject
+    end
+    return nil
+end
+
+function ABO._getCooldownDurationCompat(spellName, ignoreGCD)
+    return ABO._getSpellDurationObjectCompat("GetSpellCooldownDuration", spellName, ignoreGCD and true or false)
+end
+
+function ABO._getChargeDurationCompat(spellName)
+    return ABO._getSpellDurationObjectCompat("GetSpellChargeDuration", spellName)
+end
+
+function ABO._getLossOfControlCooldownDurationCompat(spellName)
+    return ABO._getSpellDurationObjectCompat("GetSpellLossOfControlCooldownDuration", spellName)
+end
+
+function ABO._getPreferredCooldownDurationCompat(spellName, includeGlobalCooldown)
+    -- Loss-of-control shading is the highest-priority visual. Charge recharge is
+    -- more useful than a normal/GCD swipe while a charge is actively rebuilding.
+    -- Each API returns an opaque LuaDurationObject only while that timer is active,
+    -- so priority can be selected without inspecting protected numeric values.
+    local durationObject = ABO._getLossOfControlCooldownDurationCompat(spellName)
+    if durationObject then
+        return durationObject, "lossOfControl"
+    end
+
+    durationObject = ABO._getChargeDurationCompat(spellName)
+    if durationObject then
+        return durationObject, "charge"
+    end
+
+    durationObject = ABO._getCooldownDurationCompat(spellName, not includeGlobalCooldown)
+    if durationObject then
+        return durationObject, "normal"
+    end
+
+    return nil, nil
+end
+
 function ABO._getCooldownCompat(spellName)
     if not spellName or spellName == "" then
         return nil, nil, nil
@@ -649,18 +716,53 @@ function ABO._getCooldownCompat(spellName)
     if C_Spell and C_Spell.GetSpellCooldown then
         local ok, cd = pcall(C_Spell.GetSpellCooldown, spellName)
         if ok and type(cd) == "table" then
-            return cd.startTime or cd.start or 0, cd.duration or 0, cd.isEnabled == nil and 1 or cd.isEnabled
-        elseif ok and type(cd) == "number" then
+            local start = cd.startTime
+            if type(start) ~= "number" then
+                start = cd.start
+            end
+            local duration = cd.duration
+            local enabled = cd.isEnabled
+            if not ABO._isSecretValue(start) and not ABO._isSecretValue(duration) and not ABO._isSecretValue(enabled) then
+                if type(start) == "number" and type(duration) == "number" then
+                    if enabled == nil then
+                        enabled = 1
+                    end
+                    return start, duration, enabled
+                end
+            end
+            -- A successful modern call can contain secret numeric fields. Do not
+            -- retry through the legacy global because it exposes the same data and
+            -- can turn a safe visual miss into a forbidden secret-value comparison.
+            return nil, nil, nil
+        elseif ok and type(cd) == "number" and not ABO._isSecretValue(cd) then
             return cd, 0, 1
+        elseif ok then
+            return nil, nil, nil
         end
     end
     if GetSpellCooldown then
         local ok, start, duration, enabled = pcall(GetSpellCooldown, spellName)
-        if ok then
+        if ok
+            and not ABO._isSecretValue(start)
+            and not ABO._isSecretValue(duration)
+            and not ABO._isSecretValue(enabled)
+            and type(start) == "number"
+            and type(duration) == "number"
+        then
             return start, duration, enabled
         end
     end
     return nil, nil, nil
+end
+
+function ABO._clearOverlayCooldown(cooldown)
+    if not cooldown then
+        return
+    end
+    if cooldown.Clear then
+        pcall(cooldown.Clear, cooldown)
+    end
+    cooldown:Hide()
 end
 
 function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
@@ -690,14 +792,32 @@ function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
     end
 
     local spellName = ABO._getCurrentStepSpell(seqName, variantIdx)
-    local start, duration, enabled = ABO._getCooldownCompat(spellName)
 
-    -- Cooldown APIs can return protected "secret" numeric values on modern clients.
-    -- Do not compare or do math with them from tainted addon execution. Also do
-    -- not force :Show() after SetCooldown/CooldownFrame_Set; Blizzard's cooldown
-    -- widget decides when a real swipe should be visible. Forcing Show() on a
-    -- zero/settling cooldown was the source of right-click assignment flicker.
-    if start and duration then
+    -- WoW 12.1 exposes opaque DurationObjects for normal cooldowns, charge
+    -- recharges, and loss-of-control cooldowns. Select the most informative
+    -- active timer without reading any protected start/duration fields in Lua.
+    local durationObject, durationKind = ABO._getPreferredCooldownDurationCompat(
+        spellName,
+        sv.showGlobalCooldown == true
+    )
+    if durationObject and overlay._gripCooldown.SetCooldownFromDurationObject then
+        local ok = pcall(
+            overlay._gripCooldown.SetCooldownFromDurationObject,
+            overlay._gripCooldown,
+            durationObject,
+            true
+        )
+        if ok then
+            overlay._gripCooldownKind = durationKind
+            overlay._gripCooldown:Show()
+            return
+        end
+    end
+
+    -- Compatibility fallback for clients without DurationObject cooldowns. Raw
+    -- values are accepted only after every field has been proven non-secret.
+    local start, duration, enabled = ABO._getCooldownCompat(spellName)
+    if type(start) == "number" and type(duration) == "number" then
         local ok = false
         if CooldownFrame_Set then
             ok = pcall(CooldownFrame_Set, overlay._gripCooldown, start, duration, enabled)
@@ -705,38 +825,45 @@ function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
         if not ok and overlay._gripCooldown.SetCooldown then
             ok = pcall(overlay._gripCooldown.SetCooldown, overlay._gripCooldown, start, duration)
         end
-        if not ok then
-            overlay._gripCooldown:Hide()
+        if ok then
+            return
         end
-    else
-        overlay._gripCooldown:Hide()
     end
+    overlay._gripCooldownKind = nil
+    ABO._clearOverlayCooldown(overlay._gripCooldown)
 end
 
 function ABO._getSpellUsabilityCompat(spellName)
     if not spellName or spellName == "" then
         return nil, nil
     end
-    local usable, noPower
     if C_Spell and C_Spell.IsSpellUsable then
-        local ok, result = pcall(C_Spell.IsSpellUsable, spellName)
+        local ok, usableResult, noPowerResult = pcall(C_Spell.IsSpellUsable, spellName)
         if ok then
-            if type(result) == "table" then
-                usable = result.isUsable
-                noPower = result.insufficientPower or result.notEnoughMana or result.noMana
-            elseif type(result) == "boolean" then
-                usable = result
+            -- Current C_Spell returns two booleans. Retain the older table-shaped
+            -- compatibility path for transitional clients and test harnesses.
+            if type(usableResult) == "table" and not ABO._isSecretValue(usableResult) then
+                local info = usableResult
+                local usable = ABO._coerceSafeBoolean(info.isUsable)
+                local noPower = ABO._coerceSafeBoolean(info.insufficientPower)
+                if noPower == nil then
+                    noPower = ABO._coerceSafeBoolean(info.notEnoughMana)
+                end
+                if noPower == nil then
+                    noPower = ABO._coerceSafeBoolean(info.noMana)
+                end
+                return usable, noPower
             end
+            return ABO._coerceSafeBoolean(usableResult), ABO._coerceSafeBoolean(noPowerResult)
         end
     end
     if IsUsableSpell then
         local ok, oldUsable, oldNoPower = pcall(IsUsableSpell, spellName)
-        if ok and oldUsable ~= nil then
-            usable = oldUsable and true or false
-            noPower = oldNoPower and true or false
+        if ok then
+            return ABO._coerceSafeBoolean(oldUsable), ABO._coerceSafeBoolean(oldNoPower)
         end
     end
-    return usable, noPower
+    return nil, nil
 end
 
 function ABO._getSpellRangeStateCompat(spellName)
@@ -749,20 +876,13 @@ function ABO._getSpellRangeStateCompat(spellName)
     if C_Spell and C_Spell.IsSpellInRange then
         local ok, result = pcall(C_Spell.IsSpellInRange, spellName, "target")
         if ok then
-            if type(result) == "boolean" then
-                return result
-            elseif type(result) == "number" then
-                return result == 1
-            end
+            return ABO._coerceSafeBoolean(result)
         end
     end
     if IsSpellInRange then
         local ok, result = pcall(IsSpellInRange, spellName, "target")
         if ok then
-            if result == nil then
-                return nil
-            end
-            return result == 1 or result == true
+            return ABO._coerceSafeBoolean(result)
         end
     end
     return nil

@@ -391,8 +391,13 @@ function ABO:AssignSequenceToButton(btn, seqName, variantIdx)
     self:UpdateActiveProfileContext("slot-assigned")
     local overrides = ABO._getSlotOverrides(sv, true)
     local storageKey = ABO._getAssignmentStorageKeyForButtonName(btnName, slot)
-    local oldAssignment = overrides and storageKey and overrides[storageKey]
+    local oldAssignment, oldStorageKey = ABO._getAssignmentForButton(overrides, btn, slot)
     local oldSeqName = type(oldAssignment) == "table" and oldAssignment.seqName or nil
+    -- When an equivalent assignment came from another action-bar provider,
+    -- replace its old frame-specific record with the current provider's frame.
+    if oldStorageKey and oldStorageKey ~= storageKey then
+        overrides[oldStorageKey] = nil
+    end
     local keybind = ABO._getPrimaryRawKeyForButton(btn)
     local contextKey, contextLabel = ABO._getActiveFormContext()
 
@@ -406,6 +411,7 @@ function ABO:AssignSequenceToButton(btn, seqName, variantIdx)
         contextKey = contextKey,
         contextLabel = contextLabel,
         slot = slot,
+        canonicalID = ABO._getCanonicalButtonID and ABO._getCanonicalButtonID(btnName, slot) or nil,
         keybind = keybind,
         assignedAt = time and time() or nil,
     }
@@ -428,25 +434,19 @@ function ABO:ClearOverrideForButton(btnOrName)
         return
     end
 
-    local storageKey, btnName
-    if type(btnOrName) == "string" then
-        if overrides[btnOrName] then
-            storageKey = btnOrName
-            local _context, parsedName = ABO._splitAssignmentStorageKey(storageKey)
-            btnName = parsedName or btnOrName
-        else
-            btnName = btnOrName
-            local btn = _G[btnName]
-            local slot = btn and ABO._getButtonSlot(btn) or nil
-            storageKey = ABO._getAssignmentStorageKeyForButtonName(btnName, slot)
-        end
+    local storageKey, btnName, assignment
+    if type(btnOrName) == "string" and overrides[btnOrName] then
+        storageKey = btnOrName
+        local _context, parsedName = ABO._splitAssignmentStorageKey(storageKey)
+        btnName = parsedName or btnOrName
+        assignment = overrides[storageKey]
     else
-        btnName = ABO._getButtonName(btnOrName)
-        local slot = ABO._getButtonSlot(btnOrName)
-        storageKey = ABO._getAssignmentStorageKeyForButtonName(btnName, slot)
+        local btn = type(btnOrName) == "string" and _G[btnOrName] or btnOrName
+        btnName = type(btnOrName) == "string" and btnOrName or ABO._getButtonName(btn)
+        local slot = btn and ABO._getButtonSlot(btn) or nil
+        assignment, storageKey = ABO._getAssignmentForButton(overrides, btn or btnName, slot)
     end
 
-    local assignment = storageKey and overrides[storageKey]
     if storageKey and assignment then
         local seqName = type(assignment) == "table" and assignment.seqName or nil
         overrides[storageKey] = nil

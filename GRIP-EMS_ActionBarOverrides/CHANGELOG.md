@@ -1,3 +1,65 @@
+## 1.0.49 - Charge and Loss-of-Control Cooldowns
+
+### Added
+
+- Added WoW 12.1 `C_Spell.GetSpellChargeDuration` support so charge-based spells show their active recharge swipe even while another charge remains available.
+- Added `C_Spell.GetSpellLossOfControlCooldownDuration` support so crowd-control and other loss-of-control lockouts can be represented on override buttons.
+- Added lightweight refresh handling for `LOSS_OF_CONTROL_ADDED` and `LOSS_OF_CONTROL_UPDATE`.
+
+### Changed
+
+- Cooldown duration objects now use a secret-safe priority order: loss of control, active charge recharge, then normal spell cooldown.
+- The existing **Include global cooldown swipe** setting is now passed directly to `GetSpellCooldownDuration` through its `ignoreGCD` argument.
+
+### Compatibility
+
+- No new SavedVariables, profile migration, or secure binding changes are required.
+- Blizzard, ElvUI, EllesmereUI, Bartender4, Druid form routing, and skyriding behavior are unchanged from 1.0.48.
+
+## 1.0.48 - World of Warcraft 12.1 Compatibility
+
+### Added
+
+- Added World of Warcraft 12.1 (`120100`) to the supported interface versions.
+- Added package metadata recording GRIP-EMS v2.3.16 as the latest reviewed core while preserving API v3 / v2.3.7 as the minimum supported baseline.
+
+### Changed
+
+- Switched override cooldown swipes to `C_Spell.GetSpellCooldownDuration` and `Cooldown:SetCooldownFromDurationObject` whenever available, keeping protected cooldown values opaque and combat-safe.
+- Corrected the modern `C_Spell.IsSpellUsable` wrapper to consume its two-value return signature.
+- Hardened cooldown, usability, and range fallbacks so secret values are never compared, converted, or forwarded into legacy cooldown setters.
+- Clears stale cooldown visuals when neither the duration-object path nor a proven-safe legacy path can render.
+
+### Compatibility
+
+- Audited the 12.1 PTR action-bar and spell API sources. The button registration model, secure action templates, shapeshift APIs, binding APIs, and action-slot APIs used by Actionbar Overrides remain available.
+- Reviewed the published GRIP-EMS v2.3.15-v2.3.16 release notes; no Plugin/Public API change is documented. Revalidated every API v3 method used by this addon against the available v2.3.7 API source baseline.
+- Existing profiles, assignments, Druid form contexts, third-party action-bar mappings, and SavedVariables require no migration.
+
+## 1.0.47 - Third-Party Action Bar Support
+
+### Added
+
+- Added first-class support for **EllesmereUI Action Bars**, including its secure `EABButton` frames, custom Bar 9/10 binding commands, paged main bar, and retail action pages 13-15.
+- Expanded **ElvUI** support to all current player action bars: bars 1-10 and retail bars 13-15.
+- Added an action-bar provider layer that selects the active replacement bar instead of scanning hidden Blizzard duplicates.
+- Added canonical button identities so equivalent assignments can follow the player between Blizzard, ElvUI, EllesmereUI, and existing Bartender4 frames without rewriting SavedVariables.
+- Added provider reporting to Actionbar Override diagnostics.
+
+### Changed
+
+- Added explicit ElvUI and EllesmereUI binding-command maps so secure overrides resolve the same keys used by each action-bar addon.
+- Updated Druid main-bar detection for EllesmereUI and Bartender4 button frames while preserving the existing secure form-routing architecture.
+- Updated inactive Druid form matrices to resolve keys from the currently active action-bar provider rather than a hidden frame from a previous provider.
+- Added delayed provider refreshes after ElvUI, EllesmereUI, Bartender4, Dominos, or `PLAYER_LOGIN` initialization.
+- Updated repair and diagnostics so valid cross-provider assignments are not incorrectly treated as missing or stale.
+
+### Compatibility
+
+- Existing profiles, sequences, assignments, and form-context records remain compatible.
+- No destructive SavedVariables migration is performed; legacy frame-name assignments are resolved through the new canonical compatibility layer.
+- Blizzard action bars and the previous Bartender4 integration remain supported.
+
 ## 1.0.46 - GRIP-EMS 2.3.7 API Compatibility
 
 ### Changed

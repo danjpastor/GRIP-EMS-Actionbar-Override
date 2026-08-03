@@ -22,7 +22,7 @@ function ABO:IsDruidFormSupportEnabled()
     return false
 end
 
-ABO.SCHEMA_VERSION = 5
+ABO.SCHEMA_VERSION = 6
 
 ABO.DEFAULTS = {
     schemaVersion = ABO.SCHEMA_VERSION,
@@ -97,6 +97,11 @@ function ABO._migrateSavedVariables(sv)
         -- flat ActionButton assignments are intentionally left flat so they keep
         -- behaving as normal/caster-bar assignments and do not auto-bleed into
         -- Cat/Bear/Moonkin form bars.
+    end
+    if version < 6 then
+        -- 1.0.47 records a non-destructive canonical action-bar identity on new
+        -- assignments. Existing records are resolved lazily from their saved
+        -- frame name, so no assignment rewrite or profile migration is required.
     end
     sv.schemaVersion = ABO.SCHEMA_VERSION
 end

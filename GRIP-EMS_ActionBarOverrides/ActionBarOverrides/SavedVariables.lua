@@ -354,16 +354,22 @@ end
 
 function ABO._isPrimaryActionButtonName(name)
     name = tostring(name or "")
-    if name:match("^ActionButton%d+$") then
+    if name:match("^ActionButton%d+$") or name:match("^ElvUI_Bar1Button%d+$") then
         return true
     end
-    -- Common actionbar replacements normally mirror the first/main action bar
-    -- with these names. Slot-id detection below still catches add-ons that expose
-    -- the native bonus/form action slot directly.
-    if name:match("^ElvUI_Bar1Button%d+$") then
+    local eabIndex = tonumber(name:match("^EABButton(%d+)$"))
+    if eabIndex and eabIndex >= 1 and eabIndex <= 12 then
         return true
     end
-    return false
+    local btIndex = tonumber(name:match("^BT4Button(%d+)$"))
+    if btIndex and btIndex >= 1 and btIndex <= 12 then
+        return true
+    end
+    -- Provider adapters expose a canonical main:<button> identity. Keep this as
+    -- the authoritative fallback so future supported action bars inherit the
+    -- same Druid form-context behavior without more frame-name special cases.
+    local canonicalID = ABO._getCanonicalButtonID and ABO._getCanonicalButtonID(name) or nil
+    return type(canonicalID) == "string" and canonicalID:match("^main:%d+$") ~= nil
 end
 
 function ABO._isLikelyFormActionSlot(slot)
@@ -412,7 +418,37 @@ function ABO._getAssignmentForButton(overrides, btnOrName, slot)
     slot = slot or (type(btnOrName) ~= "string" and ABO._getButtonSlot(btnOrName) or nil)
     local storageKey = ABO._getAssignmentStorageKeyForButtonName(btnName, slot)
     local assignment = storageKey and overrides[storageKey]
-    return assignment, storageKey, btnName
+    if assignment then
+        return assignment, storageKey, btnName
+    end
+
+    -- Preserve assignments when the player changes between equivalent Blizzard,
+    -- ElvUI, EllesmereUI, and Bartender frames. Existing data remains stored
+    -- under its original frame name; canonical identities are only used as a
+    -- compatibility lookup, so no destructive SavedVariables migration occurs.
+    local canonicalID = ABO._getCanonicalButtonID and ABO._getCanonicalButtonID(btnName, slot) or nil
+    if canonicalID then
+        local expectedContext = nil
+        if ABO._usesFormContextForButton(btnName, slot) then
+            expectedContext = ABO:GetActiveFormContextKey()
+        end
+        for candidateKey, candidate in pairs(overrides) do
+            if type(candidate) == "table" and candidate.seqName then
+                local candidateContext = ABO._splitAssignmentStorageKey(candidateKey)
+                local contextMatches = (expectedContext and candidateContext == expectedContext)
+                    or (not expectedContext and candidateContext == nil)
+                if contextMatches then
+                    local candidateCanonical = ABO._getAssignmentCanonicalID
+                        and ABO._getAssignmentCanonicalID(candidateKey, candidate)
+                        or nil
+                    if candidateCanonical == canonicalID then
+                        return candidate, candidateKey, btnName
+                    end
+                end
+            end
+        end
+    end
+    return nil, storageKey, btnName
 end
 
 function ABO._storageKeyMatchesActiveContext(storageKey)
