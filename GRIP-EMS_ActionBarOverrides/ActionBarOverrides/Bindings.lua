@@ -1,7 +1,5 @@
-local ADDON_NAME, NS = ...
+local _, NS = ...
 local GRIPEMS = NS.GRIPEMS or _G.GRIPEMS
-local D = GRIPEMS and GRIPEMS.Defaults or {}
-local L = LibStub("AceLocale-3.0"):GetLocale("GRIP-EMS", true)
 local ABO = NS.ActionBarOverrides
 
 function ABO._getNativeBindingActionForKey(key)
@@ -15,15 +13,6 @@ function ABO._getNativeBindingActionForKey(key)
     return nil
 end
 
-function ABO._writeSkyridePassMatrix(list)
-    local driver = ABO:EnsureSkyridePassDriver()
-    driver:SetAttribute("passcount", #list)
-    for i, entry in ipairs(list) do
-        driver:SetAttribute("passkey" .. i, entry.key)
-        driver:SetAttribute("passcommand" .. i, ABO._getNativeBindingActionForKey(entry.key))
-    end
-end
-
 function ABO._writeMatrixToDriver(list)
     local driver = ABO:EnsureDriver()
     driver:SetAttribute("bindcount", #list)
@@ -31,7 +20,6 @@ function ABO._writeMatrixToDriver(list)
         driver:SetAttribute("bindkey" .. i, entry.key)
         SecureHandlerSetFrameRef(driver, "bindtarget" .. i, entry.target)
     end
-    ABO._writeSkyridePassMatrix(list)
 end
 
 ABO._FORM_COMBAT_TOKENS = { "normal", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10" }
@@ -65,10 +53,13 @@ end
 
 function ABO:BuildFormCombatMatrices()
     local matrices, seen = {}, {}
+    local overlayRoutes, overlayRouteIndexes = {}, {}
+    local tokenContexts = { normal = "normal" }
     for _, token in ipairs(ABO._FORM_COMBAT_TOKENS) do
         matrices[token] = {}
         seen[token] = {}
     end
+    matrices._overlayRoutes = overlayRoutes
 
     local sv = ABO._ensureSV()
     if not (sv and sv.enabled and ABO.IsDruidFormSupportEnabled and ABO:IsDruidFormSupportEnabled()) then
@@ -92,6 +83,10 @@ function ABO:BuildFormCombatMatrices()
     for index = 1, formCount do
         local name, spellID = GetFormInfoForCombatRouting(index)
         local token = "f" .. tostring(index)
+        local preferredContext = spellID and ("form:spell:" .. tostring(spellID))
+            or (name and name ~= "" and ("form:name:" .. tostring(name):gsub("[%c:]", "_")))
+            or ("form:index:" .. tostring(index))
+        tokenContexts[token] = preferredContext
         contextToToken["form:index:" .. tostring(index)] = token
         if spellID then
             contextToToken["form:spell:" .. tostring(spellID)] = token
@@ -133,7 +128,7 @@ function ABO:BuildFormCombatMatrices()
 
     local activeButtons = ABO:GetActionButtons()
 
-    local function getKeys(storageKey, buttonName, assignment)
+    local function getButtonAndKeys(storageKey, buttonName, assignment)
         -- Prefer the current provider's equivalent button. The original frame
         -- may still exist hidden after switching action-bar addons, but its
         -- binding command may no longer be the active click route.
@@ -145,7 +140,29 @@ function ABO:BuildFormCombatMatrices()
         if #keys == 0 and assignment.keybind then
             keys = { assignment.keybind }
         end
-        return keys
+        return btn, keys
+    end
+
+    local function addOverlayRoute(token, btn, target)
+        local btnName = btn and ABO._getButtonName(btn) or nil
+        local overlay = btnName and ABO._overlays and ABO._overlays[btnName] or nil
+        if not (token and btnName and overlay and target) then
+            return
+        end
+
+        local routeIndex = overlayRouteIndexes[btnName]
+        local route = routeIndex and overlayRoutes[routeIndex] or nil
+        if not route then
+            route = {
+                buttonName = btnName,
+                overlay = overlay,
+                targets = {},
+            }
+            overlayRoutes[#overlayRoutes + 1] = route
+            routeIndex = #overlayRoutes
+            overlayRouteIndexes[btnName] = routeIndex
+        end
+        route.targets[token] = target
     end
 
     local function addClick(token, key, target, assignment)
@@ -173,11 +190,19 @@ function ABO:BuildFormCombatMatrices()
         if type(assignment) == "table" and assignment.seqName then
             local token, buttonName = resolveToken(storageKey, assignment)
             if token and matrices[token] then
-                local keys = getKeys(storageKey, buttonName, assignment)
+                local btn, keys = getButtonAndKeys(storageKey, buttonName, assignment)
                 for _, key in ipairs(keys) do
                     if key and not explicit[key] then
                         managedKeys[key] = true
                     end
+                end
+
+                -- Mouse clicks use the assignment's normal/fixed target, while
+                -- modified hotkeys retain the existing variant-specific routes.
+                -- The overlay itself was created before this matrix is written.
+                local overlayTarget = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
+                if overlayTarget then
+                    addOverlayRoute(token, btn, overlayTarget)
                 end
 
                 -- Saved form assignments were already validated in their own
@@ -185,38 +210,38 @@ function ABO:BuildFormCombatMatrices()
                 -- against the currently visible action page here; doing so can
                 -- silently omit its secure combat route from the preload matrix.
                 if assignment.variantIdx then
-                        local target = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
-                        if target then
-                            for _, key in ipairs(keys) do
-                                addClick(token, key, target, assignment)
-                            end
+                    local target = overlayTarget
+                    if target then
+                        for _, key in ipairs(keys) do
+                            addClick(token, key, target, assignment)
                         end
-                    else
-                        local buttons = ABO._getVariantButtonMap(assignment.seqName)
-                        if buttons.plain then
-                            for _, key in ipairs(keys) do
-                                addClick(token, key, buttons.plain, assignment)
-                            end
+                    end
+                else
+                    local buttons = ABO._getVariantButtonMap(assignment.seqName)
+                    if buttons.plain then
+                        for _, key in ipairs(keys) do
+                            addClick(token, key, buttons.plain, assignment)
                         end
-                        if sv.includeVariants then
-                            for _, mod in ipairs(d.VARIANT_MODIFIERS or {}) do
-                                local target = buttons[mod]
-                                local prefix = d.VARIANT_MODIFIER_PREFIX and d.VARIANT_MODIFIER_PREFIX[mod]
-                                if target and prefix then
-                                    for _, key in ipairs(keys) do
-                                        addClick(token, prefix .. key, target, assignment)
-                                    end
+                    end
+                    if sv.includeVariants then
+                        for _, mod in ipairs(d.VARIANT_MODIFIERS or {}) do
+                            local target = buttons[mod]
+                            local prefix = d.VARIANT_MODIFIER_PREFIX and d.VARIANT_MODIFIER_PREFIX[mod]
+                            if target and prefix then
+                                for _, key in ipairs(keys) do
+                                    addClick(token, prefix .. key, target, assignment)
                                 end
                             end
                         end
                     end
+                end
             end
         end
     end
 
     -- If a key is managed by any Druid form context but the active combat form
     -- has no ABO assignment for it, claim that key with its native binding. This
-    -- prevents the low-priority 1.0.33 binding from leaking the previous form's
+    -- prevents the low-priority normal binding from leaking the previous form's
     -- sequence into an unassigned form while still allowing native actions.
     for _, token in ipairs(ABO._FORM_COMBAT_TOKENS) do
         for key in pairs(managedKeys) do
@@ -231,13 +256,16 @@ function ABO:BuildFormCombatMatrices()
         end
     end
 
+    self._formTokenContextMap = tokenContexts
     return matrices
 end
 
 function ABO._writeFormCombatMatricesToDriver(matrices)
     local driver = ABO:EnsureFormCombatDriver()
+    local tokenContexts = ABO._formTokenContextMap or { normal = "normal" }
     for _, token in ipairs(ABO._FORM_COMBAT_TOKENS) do
         local list = matrices[token] or {}
+        driver:SetAttribute("formcontext_" .. token, tokenContexts[token])
         driver:SetAttribute("formbindcount_" .. token, #list)
         for i, entry in ipairs(list) do
             driver:SetAttribute("formbindkey_" .. token .. "_" .. i, entry.key)
@@ -250,53 +278,223 @@ function ABO._writeFormCombatMatricesToDriver(matrices)
             end
         end
     end
-    ABO._lastFormCombatMatrices = matrices
-end
 
-function ABO._setSkyridePassForce(active)
-    local driver = ABO:EnsureSkyridePassDriver()
-    if active then
-        local mounted = false
-        if IsMounted then
-            local ok, value = pcall(IsMounted)
-            mounted = ok and value and true or false
+    local overlayRoutes = matrices._overlayRoutes or {}
+    driver:SetAttribute("formoverlaycount", #overlayRoutes)
+    for i, route in ipairs(overlayRoutes) do
+        SecureHandlerSetFrameRef(driver, "formoverlay_" .. i, route.overlay)
+        for _, token in ipairs(ABO._FORM_COMBAT_TOKENS) do
+            local target = route.targets and route.targets[token] or nil
+            driver:SetAttribute("formoverlayassigned_" .. token .. "_" .. i, target and "1" or nil)
+            if target then
+                SecureHandlerSetFrameRef(driver, "formoverlaytarget_" .. token .. "_" .. i, target)
+            end
         end
-        driver:SetAttribute("mountedforce", mounted and "1" or nil)
-        driver:SetAttribute("skyforce", "1")
-    else
-        driver:SetAttribute("mountedforce", nil)
-        driver:SetAttribute("skyforce", nil)
     end
+
+    ABO._lastFormCombatMatrices = matrices
+    ABO._lastFormCombatOverlayRoutes = overlayRoutes
 end
 
-function ABO._applySkyridePassNow()
-    local driver = ABO:EnsureSkyridePassDriver()
-    SecureHandlerExecute(
-        driver,
-        [=[
-        self:ClearBindings()
-        local sky = (self:GetAttribute("aboskybarstate") == "skyride")
-            or (self:GetAttribute("skyforce") == "1")
-        local mounted = (self:GetAttribute("abomountedstate") == "mounted")
-            or (self:GetAttribute("mountedforce") == "1")
-        local travel = self:GetAttribute("aboformstate") == "travel"
-        if sky and (mounted or travel) then
-            local n = self:GetAttribute("passcount") or 0
-            local noop = self:GetFrameRef("noop")
-            for i = 1, n do
-                local key = self:GetAttribute("passkey"..i)
-                local command = self:GetAttribute("passcommand"..i)
-                if key then
-                    if command and command ~= "" then
-                        self:SetBinding(true, key, command)
-                    elseif noop then
-                        self:SetBindingClick(true, key, noop, "LeftButton")
+
+function ABO:BuildSkyridingContextMatrix()
+    local sv = ABO._ensureSV()
+    local list, seen, managedKeys = {}, {}, {}
+    local overlayRoutes, overlayRouteIndexes = {}, {}
+    list._overlayRoutes = overlayRoutes
+    if not (sv and sv.enabled) then
+        return list
+    end
+
+    local overrides = ABO._getSlotOverrides(sv, true) or {}
+    local explicit = sv.respectExplicitKeybinds and ABO._getExplicitKeybinds() or {}
+    local d = ABO:GetDefaults()
+    local activeButtons = ABO:GetActionButtons()
+
+    local function getButton(storageKey, assignment)
+        local info = ABO._findActionButtonInfoForAssignment
+            and ABO._findActionButtonInfoForAssignment(storageKey, assignment, activeButtons)
+            or nil
+        local _contextKey, buttonName = ABO._splitAssignmentStorageKey(storageKey)
+        return info and info.frame
+            or (assignment.buttonName and _G[assignment.buttonName])
+            or (buttonName and _G[buttonName])
+    end
+
+    local function getKeys(storageKey, assignment)
+        local btn = getButton(storageKey, assignment)
+        local keys = btn and ABO._getKeysForButton(btn) or {}
+        if #keys == 0 and assignment.keybind then
+            keys = { assignment.keybind }
+        end
+        return keys
+    end
+
+    local function addOverlayRoute(contextKey, storageKey, assignment)
+        if contextKey ~= "normal" and contextKey ~= "skyriding" then
+            return
+        end
+        local btn = getButton(storageKey, assignment)
+        local btnName = btn and ABO._getButtonName(btn) or nil
+        local overlay = btnName and ABO._overlays and ABO._overlays[btnName] or nil
+        local variantButtons = not assignment.variantIdx and ABO._getVariantButtonMap(assignment.seqName) or nil
+        local target = assignment.variantIdx
+            and ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
+            or (variantButtons and variantButtons.plain or nil)
+        if not (btnName and overlay and target) then
+            return
+        end
+
+        local index = overlayRouteIndexes[btnName]
+        local route = index and overlayRoutes[index] or nil
+        if not route then
+            route = { buttonName = btnName, overlay = overlay, targets = {} }
+            overlayRoutes[#overlayRoutes + 1] = route
+            index = #overlayRoutes
+            overlayRouteIndexes[btnName] = index
+        end
+        route.targets[contextKey] = target
+    end
+
+    local function addClick(key, target, assignment)
+        if not (key and target and target.GetName) or explicit[key] or seen[key] then
+            return
+        end
+        seen[key] = true
+        managedKeys[key] = true
+        list[#list + 1] = {
+            key = key,
+            mode = "click",
+            target = target,
+            seqName = assignment.seqName,
+            slot = assignment.slot,
+        }
+    end
+
+    for storageKey, assignment in pairs(overrides) do
+        if type(assignment) == "table" and assignment.seqName then
+            local _contextKey, buttonName = ABO._splitAssignmentStorageKey(storageKey)
+            buttonName = assignment.buttonName or buttonName
+            local managedButton = ABO._isPrimaryActionButtonName(buttonName)
+                or (assignment.slot and ABO._isLikelyFormActionSlot(assignment.slot))
+            if managedButton then
+                local storedContext = ABO._splitAssignmentStorageKey(storageKey)
+                local contextKey = assignment.contextKey or storedContext or "normal"
+                if not (ABO.IsDruidFormSupportEnabled and ABO:IsDruidFormSupportEnabled()) then
+                    addOverlayRoute(contextKey, storageKey, assignment)
+                end
+                for _, key in ipairs(getKeys(storageKey, assignment)) do
+                    if key and not explicit[key] then
+                        managedKeys[key] = true
+                        if sv.includeVariants then
+                            for _, mod in ipairs(d.VARIANT_MODIFIERS or {}) do
+                                local prefix = d.VARIANT_MODIFIER_PREFIX and d.VARIANT_MODIFIER_PREFIX[mod]
+                                local modifiedKey = prefix and (prefix .. key) or nil
+                                if modifiedKey and not explicit[modifiedKey] then
+                                    managedKeys[modifiedKey] = true
+                                end
+                            end
+                        end
                     end
                 end
             end
         end
-    ]=]
-    )
+    end
+
+    for storageKey, assignment in pairs(overrides) do
+        if type(assignment) == "table" and assignment.seqName then
+            local contextKey = assignment.contextKey or ABO._splitAssignmentStorageKey(storageKey)
+            if contextKey == "skyriding" then
+                local keys = getKeys(storageKey, assignment)
+                if assignment.variantIdx then
+                    local target = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
+                    for _, key in ipairs(keys) do
+                        addClick(key, target, assignment)
+                    end
+                else
+                    local buttons = ABO._getVariantButtonMap(assignment.seqName)
+                    for _, key in ipairs(keys) do
+                        addClick(key, buttons.plain, assignment)
+                    end
+                    if sv.includeVariants then
+                        for _, mod in ipairs(d.VARIANT_MODIFIERS or {}) do
+                            local target = buttons[mod]
+                            local prefix = d.VARIANT_MODIFIER_PREFIX and d.VARIANT_MODIFIER_PREFIX[mod]
+                            if target and prefix then
+                                for _, key in ipairs(keys) do
+                                    addClick(prefix .. key, target, assignment)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    for key in pairs(managedKeys) do
+        if not seen[key] then
+            seen[key] = true
+            list[#list + 1] = {
+                key = key,
+                mode = "command",
+                command = ABO._getNativeBindingActionForKey(key),
+            }
+        end
+    end
+    return list
+end
+
+function ABO._writeSkyridingContextMatrixToDriver(list)
+    local driver = ABO:EnsureSkyridingContextDriver()
+    list = list or {}
+    driver:SetAttribute("skybindcount", #list)
+    for i, entry in ipairs(list) do
+        driver:SetAttribute("skybindkey" .. i, entry.key)
+        driver:SetAttribute("skybindmode" .. i, entry.mode)
+        if entry.mode == "click" then
+            SecureHandlerSetFrameRef(driver, "skybindtarget" .. i, entry.target)
+            driver:SetAttribute("skybindcommand" .. i, nil)
+        else
+            driver:SetAttribute("skybindcommand" .. i, entry.command)
+        end
+    end
+
+    -- Reset every previously prepared route while normal Lua is allowed to
+    -- touch protected attributes. The secure state snippet will only Show/Hide
+    -- the fixed buttons written below; it never copies a restricted frame proxy
+    -- into clickbutton.
+    if ABO._resetSkyridingOverlayRouteButtons then
+        ABO._resetSkyridingOverlayRouteButtons()
+    end
+
+    local overlayRoutes = list._overlayRoutes or {}
+    driver:SetAttribute("skyoverlaycount", #overlayRoutes)
+    for i, route in ipairs(overlayRoutes) do
+        SecureHandlerSetFrameRef(driver, "skyoverlay" .. i, route.overlay)
+        local normalTarget = route.targets and route.targets.normal or nil
+        local activeTarget = route.targets and route.targets.skyriding or nil
+        local normalRoute = ABO._prepareSkyridingOverlayRouteButton
+            and ABO._prepareSkyridingOverlayRouteButton(route.overlay, "normal", normalTarget)
+            or nil
+        local activeRoute = ABO._prepareSkyridingOverlayRouteButton
+            and ABO._prepareSkyridingOverlayRouteButton(route.overlay, "skyriding", activeTarget)
+            or nil
+
+        driver:SetAttribute("skyoverlayassigned_normal_" .. i, normalRoute and "1" or nil)
+        driver:SetAttribute("skyoverlayassigned_active_" .. i, activeRoute and "1" or nil)
+        if normalRoute then
+            SecureHandlerSetFrameRef(driver, "skyoverlayroute_normal_" .. i, normalRoute)
+        end
+        if activeRoute then
+            SecureHandlerSetFrameRef(driver, "skyoverlayroute_active_" .. i, activeRoute)
+        end
+    end
+end
+
+function ABO._applySkyridingContextMatrixNow()
+    local driver = ABO:EnsureSkyridingContextDriver()
+    SecureHandlerExecute(driver, 'self:RunAttribute("ABOApplySkyridingBindings")')
 end
 
 function ABO._applyDriverNow()
@@ -329,19 +527,39 @@ function ABO:ClearLiveBindings()
     local driver = self:EnsureDriver()
     driver:SetAttribute("bindcount", 0)
     SecureHandlerExecute(driver, "self:ClearBindings()")
-    local passDriver = self:EnsureSkyridePassDriver()
-    passDriver:SetAttribute("passcount", 0)
-    SecureHandlerExecute(passDriver, "self:ClearBindings()")
     local formDriver = self:EnsureFormCombatDriver()
     for _, token in ipairs(ABO._FORM_COMBAT_TOKENS) do
         formDriver:SetAttribute("formbindcount_" .. token, 0)
     end
+    formDriver:SetAttribute("formoverlaycount", 0)
     SecureHandlerExecute(formDriver, "self:ClearBindings()")
+    local skyDriver = self:EnsureSkyridingContextDriver()
+    skyDriver:SetAttribute("skybindcount", 0)
+    skyDriver:SetAttribute("skyoverlaycount", 0)
+    SecureHandlerExecute(skyDriver, "self:ClearBindings()")
     self._lastFormCombatMatrices = {}
+    self._lastFormCombatOverlayRoutes = {}
+    self._lastSkyridingMatrix = {}
     self._lastMatrix = {}
+    self._lastNormalMatrix = {}
     self._lastStats = { slots = 0, keys = 0, assigned = 0, macro = 0 }
 end
 
+
+
+function ABO:ClearSkyridingAssignmentsRuntime()
+    if self:IsRestricted() then
+        self.pendingRefresh = true
+        return false
+    end
+    if self.SyncSkyridingSequenceTargets then
+        self:SyncSkyridingSequenceTargets({})
+    end
+    ABO._writeSkyridingContextMatrixToDriver({})
+    ABO._applySkyridingContextMatrixNow()
+    self._lastSkyridingMatrix = {}
+    return true
+end
 
 function ABO:ReleaseLiveBindingsForSpecialBar()
     if ABO:IsRestricted() then
@@ -350,9 +568,127 @@ function ABO:ReleaseLiveBindingsForSpecialBar()
     end
     local driver = self:EnsureDriver()
     SecureHandlerExecute(driver, "self:ClearBindings()")
-    local passDriver = self:EnsureSkyridePassDriver()
-    SecureHandlerExecute(passDriver, "self:ClearBindings()")
     return true
+end
+
+function ABO:PrepareSkyridingAssignments()
+    local sv = ABO._ensureSV()
+    local overrides = ABO._getSlotOverrides(sv, true) or {}
+    local activeTargets = {}
+
+    for storageKey, assignment in pairs(overrides) do
+        if type(assignment) == "table" and assignment.seqName then
+            local contextKey = assignment.contextKey or ABO._splitAssignmentStorageKey(storageKey)
+            if contextKey == "skyriding" then
+                local targets
+                if assignment.variantIdx then
+                    local fixed = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
+                    targets = fixed and { plain = fixed, shift = fixed, ctrl = fixed, alt = fixed } or nil
+                else
+                    targets = ABO._getVariantButtonMap(assignment.seqName)
+                end
+                if targets and targets.plain then
+                    for _, target in pairs(targets) do
+                        if target then
+                            activeTargets[target] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if self.SyncSkyridingSequenceTargets then
+        self:SyncSkyridingSequenceTargets(activeTargets)
+    end
+    return activeTargets
+end
+
+-- Build the normal/caster direct-assignment routes without consulting the
+-- currently displayed action page. This is used while skyriding is visible so
+-- an out-of-combat mounted refresh cannot replace the dormant normal routes
+-- with the skyriding page. The secure skyriding driver then releases back to
+-- these prepared routes immediately after an in-combat dismount.
+function ABO:BuildPreparedNormalContextMatrix()
+    local sv = ABO._ensureSV()
+    local list, seen = {}, {}
+    if not (sv and sv.enabled) then
+        return list
+    end
+
+    local overrides = ABO._getSlotOverrides(sv, true) or {}
+    local explicit = sv.respectExplicitKeybinds and ABO._getExplicitKeybinds() or {}
+    local d = ABO:GetDefaults()
+    local activeButtons = ABO:GetActionButtons()
+
+    local function addClick(key, target, assignment, generatedVariant)
+        if not (key and target and target.GetName) or explicit[key] or seen[key] then
+            return
+        end
+        seen[key] = true
+        list[#list + 1] = {
+            key = key,
+            target = target,
+            seqName = assignment.seqName,
+            slot = assignment.slot,
+            source = "assigned",
+            generatedVariant = generatedVariant and true or false,
+        }
+    end
+
+    for storageKey, assignment in pairs(overrides) do
+        if type(assignment) == "table" and assignment.seqName then
+            local storedContext, parsedName = ABO._splitAssignmentStorageKey(storageKey)
+            local assignmentContext = storedContext or assignment.contextKey or "normal"
+            if assignmentContext == "normal" then
+                local info = ABO._findActionButtonInfoForAssignment
+                    and ABO._findActionButtonInfoForAssignment(storageKey, assignment, activeButtons)
+                    or nil
+                local buttonName = assignment.buttonName or parsedName
+                local btn = info and info.frame or (buttonName and _G[buttonName] or nil)
+                local keys = btn and ABO._getKeysForButton(btn) or {}
+                if #keys == 0 and assignment.keybind then
+                    keys = { assignment.keybind }
+                end
+
+                if assignment.variantIdx then
+                    local target = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
+                    for _, key in ipairs(keys) do
+                        addClick(key, target, assignment, false)
+                    end
+                else
+                    local buttons = ABO._getVariantButtonMap(assignment.seqName)
+                    for _, key in ipairs(keys) do
+                        addClick(key, buttons.plain, assignment, false)
+                    end
+                    if sv.includeVariants then
+                        for _, mod in ipairs(d.VARIANT_MODIFIERS or {}) do
+                            local target = buttons[mod]
+                            local prefix = d.VARIANT_MODIFIER_PREFIX and d.VARIANT_MODIFIER_PREFIX[mod]
+                            if target and prefix then
+                                for _, key in ipairs(keys) do
+                                    addClick(prefix .. key, target, assignment, true)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Macro-stub routes are discovered from native action slots and cannot be
+    -- reconstructed reliably while another page is displayed. Preserve any
+    -- previously prepared macro routes that do not conflict with a current
+    -- direct assignment.
+    for _, entry in ipairs(type(self._lastNormalMatrix) == "table" and self._lastNormalMatrix or {}) do
+        if entry and entry.source == "macro" and entry.key and entry.target and not seen[entry.key] then
+            seen[entry.key] = true
+            list[#list + 1] = entry
+        end
+    end
+
+    return list
 end
 
 function ABO:BuildMatrix()
@@ -411,9 +747,10 @@ function ABO:BuildMatrix()
                         end
                     end
                 else
-                    if buttons.plain then
+                    local plainTarget = buttons.plain
+                    if plainTarget then
                         for _, key in ipairs(keys) do
-                            addEntry(direct, directSeen, key, buttons.plain, resolved.seqName, info.slot, false, resolved.source)
+                            addEntry(direct, directSeen, key, plainTarget, resolved.seqName, info.slot, false, resolved.source)
                         end
                     end
                     if sv.includeVariants then
@@ -465,37 +802,65 @@ function ABO:Refresh(reason)
 
     if not sv.enabled then
         self:ClearLiveBindings()
+        self:ClearSkyridingAssignmentsRuntime()
         self:RefreshOverlays()
         return
     end
 
+    self:PrepareSkyridingAssignments()
+    local preparedOverrides = ABO._getSlotOverrides(sv, true) or {}
+    if self.PrimeSkyridingTransitionOverlayVisuals then
+        self:PrimeSkyridingTransitionOverlayVisuals(preparedOverrides)
+    end
+    local skyridingMatrix = self:BuildSkyridingContextMatrix()
+    ABO._writeSkyridingContextMatrixToDriver(skyridingMatrix)
+    self._lastSkyridingMatrix = skyridingMatrix
+
+    -- Dormant form overlays must exist before their protected frame refs and
+    -- per-form click targets are written into the secure combat driver.
+    local formOverrides = preparedOverrides
+    if self.PrimeDruidFormOverlayVisuals then
+        self:PrimeDruidFormOverlayVisuals(formOverrides)
+    end
+
+    local formCombatMatrices = self:BuildFormCombatMatrices()
+    ABO._writeFormCombatMatricesToDriver(formCombatMatrices)
+
     self:RefreshOverlays()
+
+    -- Keep a dormant normal/caster route underneath the high-priority secure
+    -- skyriding route. A mounted refresh must never rebuild the normal owner
+    -- from the visible skyriding page, because combat prevents rebuilding it
+    -- after dismount. When [mounted] clears, the skyriding driver releases and
+    -- this already-prepared matrix becomes active immediately.
+    if self:IsSkyridingBarActive() then
+        local normalMatrix = self:BuildPreparedNormalContextMatrix()
+        ABO._writeMatrixToDriver(normalMatrix)
+        self._lastMatrix = normalMatrix
+        self._lastNormalMatrix = normalMatrix
+        ABO._applyDriverNow()
+        ABO._applySkyridingContextMatrixNow()
+        self.pendingRefresh = false
+        return
+    end
+
     if self:IsActionBarSuspended() then
         if self:IsHardActionBarSuspended() then
-            -- Vehicle/possess/override/pet-battle bars still fully suspend ABO.
-            ABO._setSkyridePassForce(false)
+            -- Vehicle, possess, override, and pet-battle bars fully release the
+            -- normal binding owner. Other temporary bonus bars remain untouched.
             self:ReleaseLiveBindingsForSpecialBar()
-        else
-            -- Skyriding is different: keep the low-priority ABO binding prepared
-            -- underneath and apply a high-priority native pass-through layer. The
-            -- OOC force also heals a missed bonus-bar driver enter; secure mounted
-            -- state still clears the pass-through immediately on combat dismount.
-            ABO._setSkyridePassForce(true)
-            ABO._applySkyridePassNow()
         end
         self.pendingRefresh = false
         return
     end
 
-    ABO._setSkyridePassForce(false)
     local matrix, stats = self:BuildMatrix()
     ABO._writeMatrixToDriver(matrix)
-    local formCombatMatrices = self:BuildFormCombatMatrices()
-    ABO._writeFormCombatMatricesToDriver(formCombatMatrices)
     self._lastMatrix = matrix
+    self._lastNormalMatrix = matrix
     self._lastStats = stats
     ABO._applyDriverNow()
-    ABO._applySkyridePassNow()
+    ABO._applySkyridingContextMatrixNow()
     self.pendingRefresh = false
     local ems = NS.GRIPEMS or _G.GRIPEMS
     if ems and ems.Debug then

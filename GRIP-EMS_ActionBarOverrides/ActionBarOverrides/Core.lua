@@ -1,13 +1,12 @@
-local ADDON_NAME, NS = ...
+local _, NS = ...
 local GRIPEMS = NS.GRIPEMS or _G.GRIPEMS
-local D = GRIPEMS and GRIPEMS.Defaults or {}
-local L = LibStub("AceLocale-3.0"):GetLocale("GRIP-EMS", true)
 local ABO = NS.ActionBarOverrides
 
 ABO.enabled = false
 ABO.pendingRefresh = false
 ABO._refreshQueued = false
 ABO._lastMatrix = {}
+ABO._lastNormalMatrix = ABO._lastNormalMatrix or {}
 ABO._lastStats = { slots = 0, keys = 0, assigned = 0, macro = 0 }
 ABO._hookedButtons = ABO._hookedButtons or {}
 ABO._overlays = ABO._overlays or {}
@@ -22,7 +21,7 @@ function ABO:IsDruidFormSupportEnabled()
     return false
 end
 
-ABO.SCHEMA_VERSION = 6
+ABO.SCHEMA_VERSION = 7
 
 ABO.DEFAULTS = {
     schemaVersion = ABO.SCHEMA_VERSION,
@@ -92,18 +91,39 @@ function ABO._migrateSavedVariables(sv)
             sv.profileMode = "loadout"
         end
     end
-    if version < 5 then
-        -- 1.0.8 adds context-prefixed storage for active class form bars. Existing
-        -- flat ActionButton assignments are intentionally left flat so they keep
-        -- behaving as normal/caster-bar assignments and do not auto-bleed into
-        -- Cat/Bear/Moonkin form bars.
-    end
-    if version < 6 then
-        -- 1.0.47 records a non-destructive canonical action-bar identity on new
-        -- assignments. Existing records are resolved lazily from their saved
-        -- frame name, so no assignment rewrite or profile migration is required.
-    end
     sv.schemaVersion = ABO.SCHEMA_VERSION
+end
+
+function ABO:IsSkyridingBarActive()
+    local offset = 0
+    if C_ActionBar and C_ActionBar.GetBonusBarOffset then
+        local ok, value = pcall(C_ActionBar.GetBonusBarOffset)
+        if ok then
+            offset = tonumber(value) or 0
+        end
+    end
+    if offset ~= 5 then
+        return false
+    end
+
+    local mounted = false
+    if IsMounted then
+        local ok, value = pcall(IsMounted)
+        mounted = ok and value and true or false
+    end
+    if mounted then
+        return true
+    end
+
+    -- Druid Flight/Travel Form can expose the same skyriding page without
+    -- IsMounted() returning true.
+    if GetShapeshiftForm then
+        local ok, value = pcall(GetShapeshiftForm)
+        if ok and tonumber(value) == 3 then
+            return true
+        end
+    end
+    return false
 end
 
 
@@ -115,10 +135,9 @@ function ABO:EnsureDriver()
     self.driver = _G["GRIPEMS_ABODriver"]
         or CreateFrame("Frame", "GRIPEMS_ABODriver", UIParent, "SecureHandlerAttributeTemplate")
 
-    -- Secure bindings must be rebuilt out of combat. Vehicle, possess, override,
-    -- and pet battle bars suspend the plugin-owned click bindings. Skyriding is
-    -- handled by a separate high-priority pass-through owner so the ABO binding
-    -- can stay prepared underneath and never needs an in-combat restore.
+    -- Secure bindings must be rebuilt out of combat. Vehicle, possess, generic
+    -- override, and pet battle bars suspend the normal plugin-owned bindings.
+    -- The supported skyriding page is routed by the independent context driver.
     self.driver:SetAttribute(
         "_onattributechanged",
         [=[
@@ -149,11 +168,9 @@ end
 
 ABO:EnsureDriver()
 
--- Combat-only Druid form routing layer. The normal ABO driver remains the sole
--- binding owner out of combat so the tested 1.0.33 behavior is unchanged. When
--- combat starts, this high-priority secure owner selects a preloaded matrix for
--- the live Druid form and can switch it through [form:N] state changes without
--- attempting protected rebinding from insecure Lua.
+-- Combat-only Druid form routing layer. The normal driver owns out-of-combat
+-- bindings; this high-priority secure owner selects a preloaded form matrix in
+-- combat so [form:N] changes never require protected rebinding from insecure Lua.
 function ABO:EnsureFormCombatDriver()
     if self.formCombatDriver then
         return self.formCombatDriver
@@ -171,11 +188,8 @@ function ABO:EnsureFormCombatDriver()
 
     SecureHandlerSetFrameRef(driver, "noop", noOp)
 
-    -- Apply the preloaded form matrix entirely inside the secure environment.
-    -- The 1.0.42/1.0.43 AttributeTemplate version received state values, but its
-    -- _onattributechanged body never executed for RegisterAttributeDriver writes.
-    -- GSE's working actionbar override follows the same core rule: combat-time
-    -- transitions must run from a secure state/wrapped handler, not insecure Lua.
+    -- Apply the preloaded form matrix entirely inside a secure state handler.
+    -- Combat-time form transitions must not depend on insecure Lua callbacks.
     driver:SetAttribute(
         "ABOApplyFormCombatBindings",
         [=[
@@ -205,6 +219,32 @@ function ABO:EnsureFormCombatDriver()
                     elseif noop then
                         self:SetBindingClick(true, key, noop, "LeftButton")
                     end
+                end
+            end
+        end
+
+        -- The hotkey route and visible mouse-click route must switch in the same
+        -- protected transition. Each physical Druid main-bar overlay and its
+        -- per-form sequence target were prepared out of combat.
+        local overlayCount = self:GetAttribute("formoverlaycount") or 0
+        for i = 1, overlayCount do
+            local overlay = self:GetFrameRef("formoverlay_"..i)
+            if overlay then
+                local assigned = activeState ~= "inactive"
+                    and self:GetAttribute("formoverlayassigned_"..activeState.."_"..i) == "1"
+                local target = assigned and self:GetFrameRef("formoverlaytarget_"..activeState.."_"..i) or nil
+                if target then
+                    overlay:SetAttribute("type", nil)
+                    overlay:SetAttribute("type1", "click")
+                    overlay:SetAttribute("clickbutton", target)
+                    overlay:SetAttribute("clickbutton1", target)
+                    overlay:Show()
+                else
+                    overlay:SetAttribute("type", nil)
+                    overlay:SetAttribute("type1", nil)
+                    overlay:SetAttribute("clickbutton", nil)
+                    overlay:SetAttribute("clickbutton1", nil)
+                    overlay:Hide()
                 end
             end
         end
@@ -265,77 +305,160 @@ end
 
 ABO:EnsureFormCombatDriver()
 
-function ABO:EnsureSkyridePassDriver()
-    if self.skyridePassDriver then
-        return self.skyridePassDriver
+
+-- Independent skyriding context router. This mirrors the Druid form driver
+-- without modifying its tested combat behavior. Routes are preloaded out of
+-- combat and applied securely whenever the skyriding page is active.
+function ABO:EnsureSkyridingContextDriver()
+    if self.skyridingContextDriver then
+        return self.skyridingContextDriver
     end
 
-    local noOp = _G["GRIPEMS_ABOSkyrideNoOp"]
-        or CreateFrame("Button", "GRIPEMS_ABOSkyrideNoOp", UIParent, "SecureActionButtonTemplate")
+    local noOp = _G["GRIPEMS_ABOSkyridingNoOp"]
+        or CreateFrame("Button", "GRIPEMS_ABOSkyridingNoOp", UIParent, "SecureActionButtonTemplate")
     noOp:SetAttribute("type", "macro")
     noOp:SetAttribute("macrotext", "")
     noOp:RegisterForClicks("AnyDown")
     noOp:Show()
 
-    local driver = _G["GRIPEMS_ABOSkyridePassDriver"]
-        or CreateFrame("Frame", "GRIPEMS_ABOSkyridePassDriver", UIParent, "SecureHandlerAttributeTemplate")
-
+    local driver = _G["GRIPEMS_ABOSkyridingContextDriver"]
+        or CreateFrame("Frame", "GRIPEMS_ABOSkyridingContextDriver", UIParent, "SecureHandlerStateTemplate")
     SecureHandlerSetFrameRef(driver, "noop", noOp)
-    driver:SetAttribute(
-        "_onattributechanged",
-        [=[
-        if name == "aboskybar" then
-            self:SetAttribute("aboskybarstate", value)
-        elseif name == "abomounted" then
-            self:SetAttribute("abomountedstate", value)
-            if value == "unmounted" then
-                self:SetAttribute("mountedforce", nil)
-            end
-        elseif name == "aboform" then
-            self:SetAttribute("aboformstate", value)
-        end
 
-        if name == "aboskybar" or name == "abomounted" or name == "aboform" or name == "skyforce" then
-            self:ClearBindings()
-            local sky = (self:GetAttribute("aboskybarstate") == "skyride")
-                or (self:GetAttribute("skyforce") == "1")
-            local mounted = (self:GetAttribute("abomountedstate") == "mounted")
-                or (self:GetAttribute("mountedforce") == "1")
-            local travel = self:GetAttribute("aboformstate") == "travel"
-            if sky and (mounted or travel) then
-                local n = self:GetAttribute("passcount") or 0
-                local noop = self:GetFrameRef("noop")
-                for i = 1, n do
-                    local key = self:GetAttribute("passkey"..i)
-                    local command = self:GetAttribute("passcommand"..i)
-                    if key then
-                        if command and command ~= "" then
-                            self:SetBinding(true, key, command)
-                        elseif noop then
-                            self:SetBindingClick(true, key, noop, "LeftButton")
-                        end
+    driver:SetAttribute(
+        "ABOApplySkyridingBindings",
+        [=[
+        local state = self:GetAttribute("aboSkyridingState") or "inactive"
+        self:ClearBindings()
+        if state == "active" then
+            local n = self:GetAttribute("skybindcount") or 0
+            local noop = self:GetFrameRef("noop")
+            for i = 1, n do
+                local key = self:GetAttribute("skybindkey"..i)
+                local mode = self:GetAttribute("skybindmode"..i)
+                if key and mode == "click" then
+                    local target = self:GetFrameRef("skybindtarget"..i)
+                    if target then
+                        self:SetBindingClick(true, key, target, "LeftButton")
+                    end
+                elseif key and mode == "command" then
+                    local command = self:GetAttribute("skybindcommand"..i)
+                    if command and command ~= "" then
+                        self:SetBinding(true, key, command)
+                    elseif noop then
+                        self:SetBindingClick(true, key, noop, "LeftButton")
                     end
                 end
             end
         end
+
+        -- Keep visual visibility in the same protected transition as the
+        -- skyriding hotkey owner, but never copy a restricted frame reference
+        -- into a SecureActionButton's clickbutton attribute. Blizzard's click
+        -- handler expects that attribute to contain a real frame object with an
+        -- IsForbidden method. Each context therefore owns a separately prepared
+        -- click route whose delegate was assigned by normal Lua before combat;
+        -- the secure state handler only shows or hides those fixed routes.
+        local overlayCount = self:GetAttribute("skyoverlaycount") or 0
+        for i = 1, overlayCount do
+            local overlay = self:GetFrameRef("skyoverlay"..i)
+            local normalRoute = self:GetFrameRef("skyoverlayroute_normal_"..i)
+            local activeRoute = self:GetFrameRef("skyoverlayroute_active_"..i)
+
+            if normalRoute then
+                normalRoute:Hide()
+            end
+            if activeRoute then
+                activeRoute:Hide()
+            end
+
+            if overlay then
+                -- UpdateOverlay may have armed the visual frame during the
+                -- preceding out-of-combat refresh. It is only a visual parent
+                -- while this context matrix is installed; the fixed route button
+                -- above it owns mouse input.
+                overlay:SetAttribute("type", nil)
+                overlay:SetAttribute("type1", nil)
+                overlay:SetAttribute("clickbutton", nil)
+                overlay:SetAttribute("clickbutton1", nil)
+
+                local suffix = state == "active" and "active" or "normal"
+                local assigned = self:GetAttribute("skyoverlayassigned_"..suffix.."_"..i) == "1"
+                local route = suffix == "active" and activeRoute or normalRoute
+                if assigned and route then
+                    overlay:Show()
+                    route:Show()
+                else
+                    overlay:Hide()
+                end
+            end
+        end
+
+        self:SetAttribute("aboCurrentSkyridingState", state)
     ]=]
     )
 
-    -- Keep the bar page and mount/form facts as independent secure states. A
-    -- combat dismount can leave bonusbar:5 stale, but abomounted still flips to
-    -- unmounted and immediately clears this high-priority pass-through layer.
-    RegisterAttributeDriver(driver, "aboskybar", "[bonusbar:5] skyride; none")
-    RegisterAttributeDriver(driver, "abomounted", "[mounted] mounted; unmounted")
-    RegisterAttributeDriver(driver, "aboform", "[form:3] travel; none")
+    driver:SetAttribute(
+        "_onstate-skyriding",
+        [=[
+        self:SetAttribute("aboSkyridingState", newstate or "inactive")
+        self:RunAttribute("ABOApplySkyridingBindings")
+    ]=]
+    )
 
-    self.skyridePassDriver = driver
-    self.skyridePassNoOp = noOp
+    RegisterStateDriver(
+        driver,
+        "skyriding",
+        "[bonusbar:5,mounted] active; [bonusbar:5,form:3] active; inactive"
+    )
+
+    self.skyridingContextDriver = driver
+    self.skyridingContextNoOp = noOp
     return driver
 end
 
-ABO:EnsureSkyridePassDriver()
+ABO:EnsureSkyridingContextDriver()
+
+-- Returns a context chosen entirely by secure state drivers while in combat.
+-- nil means no supported prepared context is active (for example a vehicle,
+-- possess, generic override, or pet-battle bar). Keeping this separate from the
+-- API fallback lets combat-safe icon refreshes follow the exact matrix that is
+-- currently receiving the keybind, even when shapeshift APIs lag behind it.
+function ABO:GetPreparedSecureVisualContextKey()
+    if not self:IsRestricted() then
+        return nil
+    end
+
+    local skyDriver = self.skyridingContextDriver or self:EnsureSkyridingContextDriver()
+    local skyState = skyDriver and skyDriver.GetAttribute and skyDriver:GetAttribute("aboCurrentSkyridingState") or nil
+    if skyState == "active" then
+        return "skyriding"
+    end
+
+    local formDriver = self.formCombatDriver or self:EnsureFormCombatDriver()
+    local token = formDriver and formDriver.GetAttribute and formDriver:GetAttribute("aboCurrentCombatFormState") or nil
+    if token and token ~= "inactive" then
+        local contextKey = formDriver:GetAttribute("formcontext_" .. tostring(token))
+        if type(contextKey) == "string" and contextKey ~= "" then
+            return contextKey
+        end
+        if token == "normal" then
+            return "normal"
+        end
+    end
+    return nil
+end
+
+function ABO:GetSecureVisualContextKey()
+    return self:GetPreparedSecureVisualContextKey()
+        or (self.GetActiveFormContextKey and self:GetActiveFormContextKey())
+        or "normal"
+end
 
 function ABO:IsHardActionBarSuspended()
+    if self:IsSkyridingBarActive() then
+        return false
+    end
     local driver = self.driver or self:EnsureDriver()
     local state = driver and driver.GetAttribute and driver:GetAttribute("aboCurrentState") or nil
     if state and state ~= "none" then
@@ -366,6 +489,9 @@ function ABO:IsHardActionBarSuspended()
 end
 
 function ABO:IsActionBarSuspended()
+    if self:IsSkyridingBarActive() then
+        return false
+    end
     local driver = self.driver or self:EnsureDriver()
     local state = driver and driver.GetAttribute and driver:GetAttribute("aboCurrentState") or nil
     if state and state ~= "none" then

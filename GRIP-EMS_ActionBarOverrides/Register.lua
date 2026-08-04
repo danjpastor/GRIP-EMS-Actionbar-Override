@@ -398,6 +398,12 @@ function ABO:OnPluginDisable()
     if self.UninstallKeybindHooks then
         self:UninstallKeybindHooks()
     end
+    if self.ClearSkyridingAssignmentsRuntime then
+        self:ClearSkyridingAssignmentsRuntime()
+    end
+    if self.UninstallSkyridingSequenceCompatibility then
+        self:UninstallSkyridingSequenceCompatibility()
+    end
     if self.UninstallMacrotextGuards then
         self:UninstallMacrotextGuards()
     end

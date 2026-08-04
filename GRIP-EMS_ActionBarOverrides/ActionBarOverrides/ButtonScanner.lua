@@ -212,7 +212,9 @@ function ABO._resolveAssignedOverride(btn, slot)
     if type(assignment) ~= "table" or not assignment.seqName then
         return nil
     end
-    if sv.onlyEmptySlots and not ABO._isActionSlotEmpty(slot) then
+    local contextKey = assignment.contextKey or ABO._splitAssignmentStorageKey(storageKey)
+    local allowOccupied = contextKey == "skyriding"
+    if sv.onlyEmptySlots and not allowOccupied and not ABO._isActionSlotEmpty(slot) then
         return nil
     end
     if not ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx) then
@@ -224,6 +226,7 @@ function ABO._resolveAssignedOverride(btn, slot)
         source = "assigned",
         assignment = assignment,
         storageKey = storageKey,
+        contextKey = contextKey,
     }
 end
 

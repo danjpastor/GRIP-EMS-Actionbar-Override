@@ -244,6 +244,205 @@ function ABO:UninstallMacrotextGuards()
     self._macrotextGuardRecompiled = {}
 end
 
+-- Explicit skyriding assignments use GRIP's compiled sequence button directly.
+-- The compatibility body bypasses only GRIP's native pass-through decision and
+-- makes its dismount prefix honor the game's autoDismountFlying mirror.
+function ABO:PatchSkyridingOverrideClickBody(body)
+    if type(body) ~= "string" or body == "" then
+        return body, false
+    end
+
+    local passNeedle = "if skyriding then"
+    local passMarker = 'local verdict = SecureCmdOptionParse("[@target,harm,nodead] seq; pass")'
+    local passStart, passEnd
+    local searchFrom = 1
+    while true do
+        local startPos, endPos = body:find(passNeedle, searchFrom, true)
+        if not startPos then
+            break
+        end
+        local markerPos = body:find(passMarker, endPos + 1, true)
+        if markerPos and markerPos - endPos < 180 then
+            passStart, passEnd = startPos, endPos
+            break
+        end
+        searchFrom = endPos + 1
+    end
+    if not passStart then
+        return body, false
+    end
+
+    local withPass = body:sub(1, passStart - 1)
+        .. 'if skyriding and self:GetAttribute("aboSkyridingOverride") ~= "1" then'
+        .. body:sub(passEnd + 1)
+
+    local dismountNeedle = "if skyriding then"
+    local dismountMarker = 'local mt = self:GetAttribute("macrotext")'
+    local dismountStart, dismountEnd
+    searchFrom = passStart + 1
+    while true do
+        local startPos, endPos = withPass:find(dismountNeedle, searchFrom, true)
+        if not startPos then
+            break
+        end
+        local markerPos = withPass:find(dismountMarker, endPos + 1, true)
+        if markerPos and markerPos - endPos < 160 then
+            dismountStart, dismountEnd = startPos, endPos
+            break
+        end
+        searchFrom = endPos + 1
+    end
+    if not dismountStart then
+        return body, false
+    end
+
+    local patched = withPass:sub(1, dismountStart - 1)
+        .. 'if skyriding and drv and drv:GetAttribute("autodismount") == "1" then'
+        .. withPass:sub(dismountEnd + 1)
+    return patched, true
+end
+
+function ABO:RestoreSkyridingOverrideClickBody(body)
+    if type(body) ~= "string" or body == "" then
+        return body, false
+    end
+    local changed = false
+    local function replaceLiteral(input, needle, replacement)
+        local startPos, endPos = input:find(needle, 1, true)
+        if not startPos then
+            return input, false
+        end
+        return input:sub(1, startPos - 1) .. replacement .. input:sub(endPos + 1), true
+    end
+
+    local passPatched = 'if skyriding and self:GetAttribute("aboSkyridingOverride") ~= "1" then'
+    local didChange
+    body, didChange = replaceLiteral(body, passPatched, "if skyriding then")
+    changed = changed or didChange
+
+    local dismountPatched = 'if skyriding and drv and drv:GetAttribute("autodismount") == "1" then'
+    body, didChange = replaceLiteral(body, dismountPatched, "if skyriding then")
+    changed = changed or didChange
+    return body, changed
+end
+
+function ABO:PatchSkyridingSequenceButton(btn)
+    if not btn then
+        return false
+    end
+
+    -- GRIP can rebuild a compiled sequence button after SEQUENCE_UPDATED. Re-read
+    -- the current body every time instead of trusting an old per-button flag.
+    -- Variant buttons do not carry _emsClickBody, so they borrow the base
+    -- sequence body's current implementation.
+    local sourceBody = btn._emsClickBody
+    if not sourceBody and btn.seqName then
+        local ems = self:GetEMS()
+        local engine = ems and ems.Engine
+        local entry = engine and engine.sequences and engine.sequences[btn.seqName]
+        sourceBody = entry and entry.button and entry.button._emsClickBody
+    end
+    if type(sourceBody) ~= "string" or sourceBody == "" then
+        return false
+    end
+
+    local unpatchedBody = sourceBody
+    if sourceBody:find('self:GetAttribute("aboSkyridingOverride")', 1, true)
+        or sourceBody:find('drv:GetAttribute("autodismount") == "1"', 1, true)
+    then
+        unpatchedBody = self:RestoreSkyridingOverrideClickBody(sourceBody)
+    end
+    local patchedBody, changed = self:PatchSkyridingOverrideClickBody(unpatchedBody)
+    if not changed then
+        return false
+    end
+    if not (SecureHandlerUnwrapScript and btn.WrapScript) then
+        return false
+    end
+
+    self._skyridingClickBodyRecords = self._skyridingClickBodyRecords or {}
+    local record = self._skyridingClickBodyRecords[btn]
+    if not record then
+        record = {}
+        self._skyridingClickBodyRecords[btn] = record
+    end
+
+    -- If this exact body is already installed, only refresh the restoration
+    -- snapshot. This avoids repeatedly unwrapping a secure script on every
+    -- ordinary action-bar refresh.
+    if record.lastPatchedBody == patchedBody and btn._aboSkyridingBodyPatched then
+        record.originalBody = unpatchedBody
+        record.originalEMSBody = btn._emsClickBody ~= nil and unpatchedBody or nil
+        return true
+    end
+
+    if not pcall(SecureHandlerUnwrapScript, btn, "OnClick") then
+        return false
+    end
+    if not pcall(btn.WrapScript, btn, btn, "OnClick", patchedBody) then
+        -- Leave the sequence usable if the compatibility wrap fails.
+        pcall(btn.WrapScript, btn, btn, "OnClick", unpatchedBody)
+        btn._aboSkyridingBodyPatched = nil
+        record.lastPatchedBody = nil
+        return false
+    end
+
+    record.originalBody = unpatchedBody
+    record.originalEMSBody = btn._emsClickBody ~= nil and unpatchedBody or nil
+    record.lastPatchedBody = patchedBody
+    if btn._emsClickBody ~= nil then
+        btn._emsClickBody = patchedBody
+    end
+    btn._aboSkyridingBodyPatched = true
+    return true
+end
+
+function ABO:SyncSkyridingSequenceTargets(activeTargets)
+    if self:IsRestricted() then
+        self.pendingRefresh = true
+        return false
+    end
+    activeTargets = activeTargets or {}
+    self._skyridingFlaggedTargets = self._skyridingFlaggedTargets or {}
+    for target in pairs(self._skyridingFlaggedTargets) do
+        if not activeTargets[target] then
+            target:SetAttribute("aboSkyridingOverride", nil)
+            self._skyridingFlaggedTargets[target] = nil
+        end
+    end
+    for target in pairs(activeTargets) do
+        if target and target.SetAttribute and self:PatchSkyridingSequenceButton(target) then
+            target:SetAttribute("aboSkyridingOverride", "1")
+            self._skyridingFlaggedTargets[target] = true
+        end
+    end
+    return true
+end
+
+function ABO:UninstallSkyridingSequenceCompatibility()
+    if self:IsRestricted() then
+        return false
+    end
+    for target in pairs(self._skyridingFlaggedTargets or {}) do
+        if target and target.SetAttribute then
+            target:SetAttribute("aboSkyridingOverride", nil)
+        end
+    end
+    self._skyridingFlaggedTargets = {}
+    for btn, record in pairs(self._skyridingClickBodyRecords or {}) do
+        if btn and record and record.originalBody and SecureHandlerUnwrapScript and btn.WrapScript then
+            pcall(SecureHandlerUnwrapScript, btn, "OnClick")
+            pcall(btn.WrapScript, btn, btn, "OnClick", record.originalBody)
+            if record.originalEMSBody ~= nil then
+                btn._emsClickBody = record.originalEMSBody
+            end
+            btn._aboSkyridingBodyPatched = nil
+        end
+    end
+    self._skyridingClickBodyRecords = {}
+    return true
+end
+
 function ABO:InstallCompatibilityBridge()
     local ems = self:GetEMS()
     if not ems then

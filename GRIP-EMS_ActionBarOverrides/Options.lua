@@ -26,7 +26,7 @@ local function OptionsTable()
                 args = {
                     intro = {
                         type = "description",
-                        name = "Assign sequences to empty action slots. Enable Edit mode while changing assignments, then lock it when finished.",
+                        name = "Assign sequences to empty normal/form slots or directly to visible skyriding slots. Enable Edit mode while changing assignments, then lock it when finished.",
                         order = 1,
                         fontSize = "medium",
                         width = "full",
@@ -42,8 +42,8 @@ local function OptionsTable()
                     },
                     picker = {
                         type = "toggle",
-                        name = "Right-click empty slots to assign",
-                        desc = "Right-click an empty action slot to assign a sequence while Edit mode is enabled.",
+                        name = "Right-click slots to assign",
+                        desc = "Right-click an empty normal/form slot or a visible skyriding slot to assign a sequence while Edit mode is enabled.",
                         order = 11,
                         get = function() local sv = ABO and ABO:GetSettings(); return sv and sv.pickerOnRightClick or false end,
                         set = function(_, v) if ABO then ABO:SetPickerEnabled(v); Notify() end end,

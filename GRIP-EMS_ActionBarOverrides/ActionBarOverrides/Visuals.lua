@@ -1,7 +1,5 @@
-local ADDON_NAME, NS = ...
+local _, NS = ...
 local GRIPEMS = NS.GRIPEMS or _G.GRIPEMS
-local D = GRIPEMS and GRIPEMS.Defaults or {}
-local L = LibStub("AceLocale-3.0"):GetLocale("GRIP-EMS", true)
 local ABO = NS.ActionBarOverrides
 
 function ABO._safeGlobalSuffix(s)
@@ -316,13 +314,6 @@ function ABO._textureValueEquals(a, b)
     return tostring(a) == tostring(b)
 end
 
-function ABO._isSpecialBarReleaseMode(mode)
-    return mode == "bar-enter"
-        or mode == "suspended"
-        or mode == "bar-enter-final"
-        or mode == "bar-enter-release"
-end
-
 function ABO._forceNativeButtonRefresh(btn)
     if not (btn and btn.GetName) then
         return
@@ -413,45 +404,6 @@ function ABO._scheduleNativeButtonRefresh(btn, mode)
     end
 end
 
-function ABO._scheduleButtonOverrideVisualRelease(btn, mode)
-    if not (btn and btn.GetName) then
-        return
-    end
-
-    -- Actionbar transition events can fire in a burst while entering skyriding.
-    -- Queue only one native visual release per button for that burst. Releasing
-    -- and repainting multiple times is what made the skyriding icon flicker.
-    if btn._gripABOReleasePending then
-        return
-    end
-
-    btn._gripABOReleasePending = true
-    btn._gripABOReleaseToken = (btn._gripABOReleaseToken or 0) + 1
-    local token = btn._gripABOReleaseToken
-
-    local function releaseAndRefresh()
-        if btn._gripABOReleaseToken ~= token then
-            return
-        end
-        btn._gripABOReleasePending = nil
-        if ABO:IsRestricted() then
-            return
-        end
-        if btn._gripABOVisualActive then
-            ABO._clearButtonOverrideVisual(btn, mode or "bar-enter-release")
-        end
-    end
-
-    if C_Timer and C_Timer.After then
-        -- Hide the click overlay immediately, but delay native texture release
-        -- until Blizzard has likely painted the skyriding action. The release
-        -- itself is non-destructive if Blizzard already replaced our texture.
-        C_Timer.After(0.22, releaseAndRefresh)
-    else
-        releaseAndRefresh()
-    end
-end
-
 function ABO:ForceNativeActionButtonRefreshes(reason, mode)
     if ABO:IsRestricted() then
         return
@@ -472,124 +424,6 @@ function ABO._normalizeMacroLabel(seqName)
         label = label:sub(1, 29) .. "..."
     end
     return label
-end
-
-function ABO._copyTextureCoords(tex)
-    if not (tex and tex.GetTexCoord) then
-        return nil
-    end
-    local coords = { tex:GetTexCoord() }
-    if #coords == 0 then
-        return nil
-    end
-    return coords
-end
-
-function ABO._applyTextureCoords(tex, coords)
-    if not (tex and tex.SetTexCoord and type(coords) == "table") then
-        return
-    end
-    if #coords >= 8 then
-        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4], coords[5], coords[6], coords[7], coords[8])
-    elseif #coords >= 4 then
-        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-    end
-end
-
-function ABO._clearButtonOverrideVisual(btn, refreshMode)
-    if not (btn and btn._gripABOVisualActive) then
-        return false
-    end
-
-    local specialRelease = ABO._isSpecialBarReleaseMode(refreshMode)
-    local touchedNativeTexture = false
-    local icon = ABO._getButtonIcon(btn)
-
-    if icon then
-        local currentTexture = icon.GetTexture and icon:GetTexture() or nil
-        local appliedTexture = btn._gripABOAppliedTexture
-        local nativeAlreadyRepainted = specialRelease
-            and appliedTexture ~= nil
-            and currentTexture ~= nil
-            and not ABO._textureValueEquals(currentTexture, appliedTexture)
-
-        if not nativeAlreadyRepainted then
-            -- Normal cleanup restores the texture that existed before ABO drew
-            -- its sequence icon. On special-bar entry, this is only safe while
-            -- the icon is still the ABO texture; otherwise we would overwrite
-            -- Blizzard's freshly-painted skyriding icon and cause flicker.
-            if btn._gripABOOldTexture ~= nil then
-                icon:SetTexture(btn._gripABOOldTexture)
-            else
-                icon:SetTexture(nil)
-            end
-            if btn._gripABOOldAlpha ~= nil and icon.SetAlpha then
-                icon:SetAlpha(btn._gripABOOldAlpha)
-            end
-            if btn._gripABOOldVertexColor and icon.SetVertexColor then
-                icon:SetVertexColor(btn._gripABOOldVertexColor[1], btn._gripABOOldVertexColor[2], btn._gripABOOldVertexColor[3], btn._gripABOOldVertexColor[4])
-            end
-            ABO._applyTextureCoords(icon, btn._gripABOOldTexCoord)
-            if btn._gripABOOldShown then
-                icon:Show()
-            else
-                icon:Hide()
-            end
-            touchedNativeTexture = true
-        end
-    end
-
-    btn._gripABOVisualActive = nil
-    btn._gripABOOldTexture = nil
-    btn._gripABOOldAlpha = nil
-    btn._gripABOOldVertexColor = nil
-    btn._gripABOOldTexCoord = nil
-    btn._gripABOOldShown = nil
-    btn._gripABOAppliedTexture = nil
-
-    -- Do not repaint on special-bar entry if Blizzard has already replaced our
-    -- texture. That is the path that was producing repeated skyriding flashes.
-    if refreshMode ~= false and (not specialRelease or touchedNativeTexture) then
-        ABO._scheduleNativeButtonRefresh(btn, refreshMode)
-    end
-
-    return touchedNativeTexture
-end
-
-function ABO._applyButtonOverrideVisual(btn, seqName)
-    local icon = ABO._getButtonIcon(btn)
-    if not icon then
-        return false
-    end
-    -- Cancel any delayed skyriding/override-bar cleanup that was queued while
-    -- the button was suspended. Otherwise a late cleanup can clear the restored
-    -- GRIP icon after returning to the normal action bar.
-    btn._gripABOReleasePending = nil
-    btn._gripABOReleaseToken = (btn._gripABOReleaseToken or 0) + 1
-    if not btn._gripABOVisualActive then
-        btn._gripABOOldTexture = icon.GetTexture and icon:GetTexture() or nil
-        btn._gripABOOldAlpha = icon.GetAlpha and icon:GetAlpha() or nil
-        if icon.GetVertexColor then
-            btn._gripABOOldVertexColor = { icon:GetVertexColor() }
-        end
-        btn._gripABOOldTexCoord = ABO._copyTextureCoords(icon)
-        btn._gripABOOldShown = icon.IsShown and icon:IsShown() or false
-        btn._gripABOVisualActive = true
-    end
-    local overrideTexture = ABO._resolveSequenceIcon(seqName, nil)
-    btn._gripABOAppliedTexture = overrideTexture
-    icon:SetTexture(overrideTexture)
-    if icon.SetTexCoord then
-        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    end
-    if icon.SetAlpha then
-        icon:SetAlpha(1)
-    end
-    if icon.SetVertexColor then
-        icon:SetVertexColor(1, 1, 1, 1)
-    end
-    icon:Show()
-    return true
 end
 
 function ABO._buttonHasVisibleHotKey(btn)
@@ -642,6 +476,24 @@ function ABO._getCurrentStepSpell(seqName, variantIdx)
     return details and details.spellName or nil
 end
 
+function ABO._getCurrentStepSpellIdentifier(seqName, variantIdx)
+    local sv = ABO._ensureSV()
+    local iconMode = sv and sv.iconMode or "current"
+    local details = ABO._resolveStepDetails(seqName, variantIdx, iconMode == "next" and 1 or 0)
+    if not details then
+        return nil
+    end
+
+    -- Public API v3 step snapshots can expose an ID even when no localized spell
+    -- name was populated. C_Spell accepts either form, so prefer the stable ID and
+    -- fall back to the parsed name used by older GRIP-EMS builds.
+    local spellID = details.spellID
+    if type(spellID) == "number" and not ABO._isSecretValue(spellID) then
+        return spellID
+    end
+    return details.spellName
+end
+
 function ABO._isSecretValue(value)
     if type(value) == "nil" or not issecretvalue then
         return false
@@ -686,27 +538,193 @@ function ABO._getLossOfControlCooldownDurationCompat(spellName)
     return ABO._getSpellDurationObjectCompat("GetSpellLossOfControlCooldownDuration", spellName)
 end
 
-function ABO._getPreferredCooldownDurationCompat(spellName, includeGlobalCooldown)
-    -- Loss-of-control shading is the highest-priority visual. Charge recharge is
-    -- more useful than a normal/GCD swipe while a charge is actively rebuilding.
-    -- Each API returns an opaque LuaDurationObject only while that timer is active,
-    -- so priority can be selected without inspecting protected numeric values.
-    local durationObject = ABO._getLossOfControlCooldownDurationCompat(spellName)
+function ABO._getSpellCooldownInfoCompat(spellIdentifier)
+    if not spellIdentifier or spellIdentifier == "" or not (C_Spell and C_Spell.GetSpellCooldown) then
+        return nil
+    end
+    local ok, info = pcall(C_Spell.GetSpellCooldown, spellIdentifier)
+    return ok and type(info) == "table" and info or nil
+end
+
+function ABO._getSpellChargeInfoCompat(spellIdentifier)
+    if not spellIdentifier or spellIdentifier == "" or not (C_Spell and C_Spell.GetSpellCharges) then
+        return nil
+    end
+    local ok, info = pcall(C_Spell.GetSpellCharges, spellIdentifier)
+    return ok and type(info) == "table" and info or nil
+end
+
+function ABO._getSpellLossOfControlInfoCompat(spellIdentifier)
+    if not spellIdentifier or spellIdentifier == "" or not (C_Spell and C_Spell.GetSpellLossOfControlCooldownInfo) then
+        return nil
+    end
+    local ok, info = pcall(C_Spell.GetSpellLossOfControlCooldownInfo, spellIdentifier)
+    return ok and type(info) == "table" and info or nil
+end
+
+function ABO._getSpellCooldownActiveCompat(spellIdentifier, includeGlobalCooldown)
+    if not (C_Spell and C_Spell.GetSpellCooldown) then
+        return nil
+    end
+    local info = ABO._getSpellCooldownInfoCompat(spellIdentifier)
+    if not info then
+        return false
+    end
+    local active = ABO._coerceSafeBoolean(info.isActive)
+    if active == true and not includeGlobalCooldown then
+        local isOnGCD = ABO._coerceSafeBoolean(info.isOnGCD)
+        if isOnGCD == true then
+            return false
+        end
+    end
+    return active
+end
+
+function ABO._getSpellChargeActiveCompat(spellIdentifier)
+    if not (C_Spell and C_Spell.GetSpellCharges) then
+        return nil
+    end
+    local info = ABO._getSpellChargeInfoCompat(spellIdentifier)
+    if not info then
+        return false
+    end
+    return ABO._coerceSafeBoolean(info.isActive)
+end
+
+function ABO._getSpellLossOfControlActiveCompat(spellIdentifier)
+    if not (C_Spell and C_Spell.GetSpellLossOfControlCooldownInfo) then
+        return nil
+    end
+    local info = ABO._getSpellLossOfControlInfoCompat(spellIdentifier)
+    if not info then
+        return false
+    end
+
+    local active = ABO._coerceSafeBoolean(info.isActive)
+    if active ~= true then
+        return active
+    end
+
+    -- Blizzard exposes this as a non-secret priority decision. Respect it when
+    -- available so a shorter loss-of-control timer does not replace a longer
+    -- ordinary spell cooldown.
+    local shouldReplace = ABO._coerceSafeBoolean(info.shouldReplaceNormalCooldown)
+    if shouldReplace ~= nil then
+        return shouldReplace
+    end
+    return true
+end
+
+function ABO._getActiveLossOfControlDurationCompat(spellIdentifier)
+    local active = ABO._getSpellLossOfControlActiveCompat(spellIdentifier)
+    if active == false then
+        return nil
+    end
+    return ABO._getLossOfControlCooldownDurationCompat(spellIdentifier)
+end
+
+function ABO._getActiveChargeDurationCompat(spellIdentifier)
+    local active = ABO._getSpellChargeActiveCompat(spellIdentifier)
+    if active == false then
+        return nil
+    end
+    return ABO._getChargeDurationCompat(spellIdentifier)
+end
+
+function ABO._getActiveCooldownDurationCompat(spellIdentifier, includeGlobalCooldown)
+    local active = ABO._getSpellCooldownActiveCompat(spellIdentifier, includeGlobalCooldown)
+    if active == false then
+        return nil
+    end
+    return ABO._getCooldownDurationCompat(spellIdentifier, not includeGlobalCooldown)
+end
+
+function ABO._getActiveGlobalCooldownDurationCompat(spellIdentifier)
+    -- Keep the shared GCD separate from the current step's own cooldown. The
+    -- current spell API identifies which timer it is exposing through isOnGCD,
+    -- allowing a step advance to discard the previous spell's long cooldown and
+    -- retain only the short action-bar-wide sweep on the newly displayed icon.
+    local info = ABO._getSpellCooldownInfoCompat(spellIdentifier)
+    if not info then
+        return nil
+    end
+    if ABO._coerceSafeBoolean(info.isActive) ~= true
+        or ABO._coerceSafeBoolean(info.isOnGCD) ~= true then
+        return nil
+    end
+    return ABO._getCooldownDurationCompat(spellIdentifier, false)
+end
+
+function ABO._getPreferredCooldownDurationCompat(spellIdentifier, includeGlobalCooldown, globalCooldownProbeSpell)
+    -- Current WoW clients return a zero-span DurationObject when a timer is
+    -- inactive. A truthiness check alone therefore treats the inactive LoC object
+    -- as the winner and clears every sequence swipe. Gate each duration object
+    -- through its companion non-secret isActive field before selecting priority.
+    local durationObject = ABO._getActiveLossOfControlDurationCompat(spellIdentifier)
     if durationObject then
         return durationObject, "lossOfControl"
     end
 
-    durationObject = ABO._getChargeDurationCompat(spellName)
+    durationObject = ABO._getActiveChargeDurationCompat(spellIdentifier)
     if durationObject then
         return durationObject, "charge"
     end
 
-    durationObject = ABO._getCooldownDurationCompat(spellName, not includeGlobalCooldown)
+    -- Spell-specific cooldowns are always queried with the GCD ignored. This
+    -- guarantees that the full cooldown belongs to the spell represented by the
+    -- currently displayed sequence step rather than to the step that just fired.
+    durationObject = ABO._getActiveCooldownDurationCompat(spellIdentifier, false)
     if durationObject then
         return durationObject, "normal"
     end
 
+    -- Only after the current step has no own cooldown do we ask for the shared
+    -- global cooldown. The API's non-secret isOnGCD flag prevents a previous
+    -- step's longer spell cooldown from being carried over as though it were GCD.
+    if includeGlobalCooldown then
+        durationObject = ABO._getActiveGlobalCooldownDurationCompat(spellIdentifier)
+        if durationObject then
+            return durationObject, "global"
+        end
+    end
+
+    -- A Druid form change starts the global cooldown before the newly selected
+    -- sequence spell is always able to report it. The secure form context already
+    -- contains the shapeshift spell that caused the transition, so use that spell
+    -- as a strictly GCD-only fallback instead of accepting the form spell's own
+    -- longer cooldown.
+    if includeGlobalCooldown
+        and globalCooldownProbeSpell
+        and globalCooldownProbeSpell ~= spellIdentifier then
+        durationObject = ABO._getActiveGlobalCooldownDurationCompat(globalCooldownProbeSpell)
+        if durationObject then
+            return durationObject, "global"
+        end
+    end
+
     return nil, nil
+end
+
+function ABO._getFormGlobalCooldownProbeSpell()
+    local contextKey = ABO.GetSecureVisualContextKey and ABO:GetSecureVisualContextKey()
+        or (ABO.GetActiveFormContextKey and ABO:GetActiveFormContextKey())
+        or nil
+    if type(contextKey) == "string" then
+        local spellID = tonumber(contextKey:match("^form:spell:(%d+)$"))
+        if spellID then
+            return spellID
+        end
+    end
+
+    -- Compatibility fallback for clients whose form context was keyed by name,
+    -- form ID, or index rather than by the shapeshift spell ID.
+    if ABO._getActiveFormContext then
+        local _key, _label, isForm, _index, spellID = ABO._getActiveFormContext()
+        if isForm and tonumber(spellID) then
+            return tonumber(spellID)
+        end
+    end
+    return nil
 end
 
 function ABO._getCooldownCompat(spellName)
@@ -755,6 +773,41 @@ function ABO._getCooldownCompat(spellName)
     return nil, nil, nil
 end
 
+function ABO._styleOverlayCooldownLikeActionButton(cooldown)
+    if not cooldown then
+        return
+    end
+
+    -- Match Blizzard's normal action-button cooldown presentation: a dark
+    -- circular swipe with no bright leading edge and no completion bling.
+    if cooldown.SetDrawSwipe then
+        pcall(cooldown.SetDrawSwipe, cooldown, true)
+    end
+    if cooldown.SetDrawEdge then
+        pcall(cooldown.SetDrawEdge, cooldown, false)
+    end
+    if cooldown.SetDrawBling then
+        pcall(cooldown.SetDrawBling, cooldown, false)
+    end
+    if cooldown.SetSwipeColor then
+        pcall(cooldown.SetSwipeColor, cooldown, 0, 0, 0, 0.8)
+    end
+end
+
+function ABO._anchorOverlayCooldown(overlay, targetIcon)
+    if not (overlay and overlay._gripCooldown and targetIcon and overlay._gripCooldown.ClearAllPoints) then
+        return
+    end
+
+    -- The custom override icon is already inset one pixel from the native icon.
+    -- Two more pixels reproduces Blizzard's three-pixel action-button cooldown
+    -- inset. Native-icon compatibility paths use the full three-pixel inset.
+    local inset = targetIcon == overlay._gripIcon and 2 or 3
+    overlay._gripCooldown:ClearAllPoints()
+    overlay._gripCooldown:SetPoint("TOPLEFT", targetIcon, "TOPLEFT", inset, -inset)
+    overlay._gripCooldown:SetPoint("BOTTOMRIGHT", targetIcon, "BOTTOMRIGHT", -inset, inset)
+end
+
 function ABO._clearOverlayCooldown(cooldown)
     if not cooldown then
         return
@@ -765,7 +818,7 @@ function ABO._clearOverlayCooldown(cooldown)
     cooldown:Hide()
 end
 
-function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
+function ABO._updateOverlayCooldown(overlay, seqName, variantIdx, forceRefresh)
     local sv = ABO._ensureSV()
     if not (overlay and overlay._gripCooldown and sv and sv.showCooldown and overlay._gripVisualActive) then
         if overlay and overlay._gripCooldown then
@@ -779,26 +832,30 @@ function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
     end
 
     local now = ABO._now and ABO._now() or 0
-    if overlay._gripLastCooldownRefresh and now > 0 and (now - overlay._gripLastCooldownRefresh) < 0.05 then
+    if not forceRefresh
+        and overlay._gripLastCooldownRefresh
+        and now > 0
+        and (now - overlay._gripLastCooldownRefresh) < 0.05 then
         return
     end
     overlay._gripLastCooldownRefresh = now
 
     local targetIcon = ABO._getOverlayIconTarget(overlay)
-    if targetIcon and overlay._gripCooldown.ClearAllPoints then
-        overlay._gripCooldown:ClearAllPoints()
-        overlay._gripCooldown:SetPoint("TOPLEFT", targetIcon, "TOPLEFT", 0, 0)
-        overlay._gripCooldown:SetPoint("BOTTOMRIGHT", targetIcon, "BOTTOMRIGHT", 0, 0)
-    end
+    ABO._styleOverlayCooldownLikeActionButton(overlay._gripCooldown)
+    ABO._anchorOverlayCooldown(overlay, targetIcon)
 
-    local spellName = ABO._getCurrentStepSpell(seqName, variantIdx)
+    local spellIdentifier = ABO._getCurrentStepSpellIdentifier(seqName, variantIdx)
+    local globalCooldownProbeSpell = sv.showGlobalCooldown == true
+        and ABO._getFormGlobalCooldownProbeSpell()
+        or nil
 
     -- WoW 12.1 exposes opaque DurationObjects for normal cooldowns, charge
     -- recharges, and loss-of-control cooldowns. Select the most informative
     -- active timer without reading any protected start/duration fields in Lua.
     local durationObject, durationKind = ABO._getPreferredCooldownDurationCompat(
-        spellName,
-        sv.showGlobalCooldown == true
+        spellIdentifier,
+        sv.showGlobalCooldown == true,
+        globalCooldownProbeSpell
     )
     if durationObject and overlay._gripCooldown.SetCooldownFromDurationObject then
         local ok = pcall(
@@ -816,7 +873,14 @@ function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
 
     -- Compatibility fallback for clients without DurationObject cooldowns. Raw
     -- values are accepted only after every field has been proven non-secret.
-    local start, duration, enabled = ABO._getCooldownCompat(spellName)
+    local start, duration, enabled = ABO._getCooldownCompat(spellIdentifier)
+    local legacyCooldownKind = "normal"
+    if (type(start) ~= "number" or type(duration) ~= "number")
+        and globalCooldownProbeSpell
+        and globalCooldownProbeSpell ~= spellIdentifier then
+        start, duration, enabled = ABO._getCooldownCompat(globalCooldownProbeSpell)
+        legacyCooldownKind = "global"
+    end
     if type(start) == "number" and type(duration) == "number" then
         local ok = false
         if CooldownFrame_Set then
@@ -826,6 +890,8 @@ function ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
             ok = pcall(overlay._gripCooldown.SetCooldown, overlay._gripCooldown, start, duration)
         end
         if ok then
+            overlay._gripCooldownKind = legacyCooldownKind
+            overlay._gripCooldown:Show()
             return
         end
     end
@@ -956,16 +1022,42 @@ function ABO._hideOverlayVisualRegions(overlay)
     end
 end
 
+-- Combat form changes cannot rewrite protected overlay attributes, but their
+-- child textures and font strings are safe to update. When the secure Druid
+-- matrix switches to a context with no assignment, clear only the visual state
+-- so Blizzard's native icon is immediately visible while the preloaded secure
+-- key route remains untouched.
+function ABO._deactivateOverlayVisualsCombatSafe(overlay)
+    if not overlay then
+        return
+    end
+
+    ABO._hideOverlayVisualRegions(overlay)
+    overlay._gripVisualActive = nil
+    overlay._gripSeqName = nil
+    overlay._gripVariantIdx = nil
+    overlay._gripLastIconValue = nil
+    overlay._gripLastResolvedIconValue = nil
+    overlay._gripLastVisualCacheKey = nil
+    overlay._gripLastCooldownRefresh = nil
+    overlay._gripCooldownKind = nil
+    overlay._gripUsabilityState = nil
+
+    if overlay._gripIcon and overlay._gripIcon.SetDesaturated then
+        overlay._gripIcon:SetDesaturated(false)
+    end
+    if overlay._gripIcon and overlay._gripIcon.SetVertexColor then
+        overlay._gripIcon:SetVertexColor(1, 1, 1, 1)
+    end
+end
+
 function ABO._ensureButtonVisualIcon(overlay, btn)
     if not (overlay and btn and btn.CreateTexture) then
         return nil
     end
 
-    -- 1.0.2 drew the icon on the secure click overlay. That kept the native
-    -- empty-slot texture untouched, but the overlay frame sits above the action
-    -- button border on some button skins/spec bars. Keep the secure overlay for
-    -- input only and draw the custom icon as a normal texture on the action
-    -- button itself, below border/normal textures.
+    -- Draw the custom icon on the action button below its border art while the
+    -- secure overlay remains an input layer only.
     if overlay._gripIcon and overlay._gripIcon.GetParent and overlay._gripIcon:GetParent() ~= btn then
         overlay._gripIcon:Hide()
         overlay._gripIcon = nil
@@ -1002,11 +1094,8 @@ function ABO._syncOverlayVisualLayer(overlay, btn)
         if overlay._gripCooldown.SetFrameLevel and btn.GetFrameLevel then
             overlay._gripCooldown:SetFrameLevel((btn:GetFrameLevel() or 1) + 2)
         end
-        if icon then
-            overlay._gripCooldown:ClearAllPoints()
-            overlay._gripCooldown:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, 0)
-            overlay._gripCooldown:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, 0)
-        end
+        ABO._styleOverlayCooldownLikeActionButton(overlay._gripCooldown)
+        ABO._anchorOverlayCooldown(overlay, icon)
     end
 
     local highlight = overlay.GetHighlightTexture and overlay:GetHighlightTexture() or nil
@@ -1028,7 +1117,7 @@ function ABO._syncOverlayVisualLayer(overlay, btn)
     end
 end
 
-ABO._SPECIAL_BAR_VISIBILITY_DRIVER = "[vehicleui][possessbar][overridebar][petbattle] hide; [bonusbar:5,mounted] hide; [bonusbar:5,form:3] hide; show"
+ABO._SPECIAL_BAR_VISIBILITY_DRIVER = "[vehicleui][possessbar][overridebar][petbattle] hide; show"
 
 function ABO._ensureOverlayVisibilityDriver(overlay)
     if not overlay or overlay._gripBarVisibilityDriverRegistered then
@@ -1050,13 +1139,31 @@ function ABO._removeOverlayVisibilityDriver(overlay)
     overlay._gripBarVisibilityDriverRegistered = nil
 end
 
+function ABO._getVisualAssignmentForButton(overrides, btnOrName, slot)
+    local contextKey = ABO.GetSecureVisualContextKey and ABO:GetSecureVisualContextKey()
+        or (ABO.GetActiveFormContextKey and ABO:GetActiveFormContextKey())
+        or "normal"
+    if ABO._getAssignmentForButtonInContext then
+        return ABO._getAssignmentForButtonInContext(overrides, btnOrName, slot, contextKey)
+    end
+    return ABO._getAssignmentForButton(overrides, btnOrName, slot)
+end
+
 function ABO:RestorePreparedOverlayVisualsCombatSafe(reason)
     local sv = ABO._ensureSV()
     local overrides = ABO._getSlotOverrides(sv, true)
     if not (sv and sv.enabled and overrides) then
         return false
     end
-    if self:IsActionBarSuspended() then
+
+    -- During combat, trust the secure form/skyriding drivers rather than the
+    -- readable action-bar APIs. Once the secure matrix resolves an assignment,
+    -- that assignment is authoritative even if Blizzard's action-slot contents
+    -- are still transitioning or already populated by a native form ability.
+    -- Unsupported special bars still have no prepared context and remain
+    -- suspended normally.
+    local secureContext = ABO.GetPreparedSecureVisualContextKey and ABO:GetPreparedSecureVisualContextKey() or nil
+    if not secureContext and self:IsActionBarSuspended() then
         return false
     end
 
@@ -1064,13 +1171,17 @@ function ABO:RestorePreparedOverlayVisualsCombatSafe(reason)
     for _, info in ipairs(self:GetActionButtons()) do
         local btn = info and info.frame
         local btnName = info and (info.name or ABO._getButtonName(btn))
-        local assignment = btn and ABO._getAssignmentForButton(overrides, btn, info.slot) or nil
+        local assignment
+        if btn then
+            assignment = ABO._getVisualAssignmentForButton(overrides, btn, info.slot)
+        end
         local overlay = btnName and self._overlays[btnName] or nil
-        if overlay and assignment and assignment.seqName and ABO._isButtonEmpty(btn) then
+        local shouldShowAssignment = overlay and assignment and assignment.seqName
+        if shouldShowAssignment then
             overlay._gripSeqName = assignment.seqName
             overlay._gripVariantIdx = assignment.variantIdx
             overlay._gripVisualActive = true
-            ABO._updateOverlayIconAndLabel(overlay, assignment.seqName, assignment.variantIdx)
+            ABO._updateOverlayIconAndLabel(overlay, assignment.seqName, assignment.variantIdx, true)
             if overlay._gripHotKey then
                 local parentShowsHotKey = ABO._buttonHasVisibleHotKey(btn)
                 local keyText = ABO._getPrimaryKeyTextForButton(btn)
@@ -1083,6 +1194,11 @@ function ABO:RestorePreparedOverlayVisualsCombatSafe(reason)
                 end
             end
             restored = true
+        elseif overlay then
+            -- The secure binding matrix has already switched to a native action
+            -- or another form context. Remove the previous form's artwork now
+            -- instead of leaving it visible until PLAYER_REGEN_ENABLED.
+            ABO._deactivateOverlayVisualsCombatSafe(overlay)
         end
     end
     return restored
@@ -1148,7 +1264,7 @@ function ABO._showOverrideTooltip(frame)
     local btnName = parent and parent.GetName and parent:GetName() or nil
     local slot = parent and ABO._getButtonSlot(parent) or nil
     local overrides = ABO._getSlotOverrides(sv, true)
-    local assignment = ABO._getAssignmentForButton(overrides, parent, slot)
+    local assignment = ABO._getVisualAssignmentForButton(overrides, parent, slot)
     if not (assignment and assignment.seqName) then
         return
     end
@@ -1208,7 +1324,7 @@ function ABO._showOverrideTooltip(frame)
     GameTooltip:Show()
 end
 
-function ABO._updateOverlayIconAndLabel(overlay, seqName, variantIdx)
+function ABO._updateOverlayIconAndLabel(overlay, seqName, variantIdx, forceCooldownRefresh)
     if not overlay then
         return
     end
@@ -1217,6 +1333,23 @@ function ABO._updateOverlayIconAndLabel(overlay, seqName, variantIdx)
         return
     end
     local visualCacheKey = ABO._makeOverlayVisualCacheKey(seqName, variantIdx)
+    local previousVisualCacheKey = overlay._gripLastVisualCacheKey
+    local displayedStepChanged = previousVisualCacheKey ~= nil
+        and visualCacheKey ~= nil
+        and previousVisualCacheKey ~= visualCacheKey
+    if displayedStepChanged then
+        -- A Cooldown frame keeps rendering its previous DurationObject until it is
+        -- explicitly replaced or cleared. Clear it before resolving the new step so
+        -- a long cooldown from the spell that just fired cannot remain over the
+        -- next sequence icon. Also bypass the 50 ms event-throttle for this semantic
+        -- step transition.
+        overlay._gripLastCooldownRefresh = nil
+        overlay._gripCooldownKind = nil
+        if overlay._gripCooldown then
+            ABO._clearOverlayCooldown(overlay._gripCooldown)
+        end
+        forceCooldownRefresh = true
+    end
     local iconValue
     if visualCacheKey and overlay._gripLastVisualCacheKey == visualCacheKey and overlay._gripLastResolvedIconValue ~= nil then
         iconValue = overlay._gripLastResolvedIconValue
@@ -1248,8 +1381,267 @@ function ABO._updateOverlayIconAndLabel(overlay, seqName, variantIdx)
         overlay._gripName:SetText(ABO._normalizeMacroLabel(seqName))
         overlay._gripName:Show()
     end
-    ABO._updateOverlayCooldown(overlay, seqName, variantIdx)
+    ABO._updateOverlayCooldown(overlay, seqName, variantIdx, forceCooldownRefresh)
     ABO._updateOverlayUsability(overlay, seqName, variantIdx)
+end
+
+-- Saved Druid form routes are preloaded securely before combat, but the visual
+-- overlay for an inactive form may not exist yet after /reload. Prime one
+-- dormant overlay per affected action button while out of combat so the secure
+-- form switch can reveal its icon immediately during the very first combat.
+-- This does not arm an insecure click target or change the currently visible
+-- form. The secure form driver receives the per-context target afterward.
+function ABO:PrimeDruidFormOverlayVisuals(overrides)
+    if self:IsRestricted()
+        or not (ABO.IsDruidFormSupportEnabled and ABO:IsDruidFormSupportEnabled())
+        or type(overrides) ~= "table" then
+        return 0
+    end
+
+    local buttons = self:GetActionButtons()
+    local primed, count = {}, 0
+
+    for storageKey, assignment in pairs(overrides) do
+        if type(assignment) == "table" and assignment.seqName then
+            local storedContext, storedButtonName = ABO._splitAssignmentStorageKey(storageKey)
+            local contextKey = assignment.contextKey or storedContext or "normal"
+            local buttonName = assignment.buttonName or storedButtonName
+            local isDruidBarContext = contextKey == "normal"
+                or (type(contextKey) == "string" and contextKey:match("^form:"))
+            local isManagedMainButton = ABO._isPrimaryActionButtonName(buttonName)
+                or (assignment.slot and ABO._isLikelyFormActionSlot(assignment.slot))
+
+            if isDruidBarContext and isManagedMainButton then
+                local info = ABO._findActionButtonInfoForAssignment
+                    and ABO._findActionButtonInfoForAssignment(storageKey, assignment, buttons)
+                    or nil
+                local btn = info and info.frame or (buttonName and _G[buttonName] or nil)
+                local btnName = btn and ABO._getButtonName(btn) or nil
+
+                if btn and btnName and not primed[btnName] then
+                    primed[btnName] = true
+                    local overlay = self:GetOverlay(btn)
+                    if overlay and not overlay._gripVisualActive then
+                        -- GetOverlay creates the custom icon texture on the real
+                        -- action button. Keep the protected click layer hidden but
+                        -- mouse-capable so the secure form driver can reveal and arm
+                        -- it immediately during combat without a later Lua refresh.
+                        overlay:SetAttribute("type", nil)
+                        overlay:SetAttribute("type1", nil)
+                        overlay:SetAttribute("clickbutton", nil)
+                        overlay:SetAttribute("clickbutton1", nil)
+                        overlay:EnableMouse(true)
+                        ABO._hideOverlayVisualRegions(overlay)
+                        overlay:Hide()
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+
+    return count
+end
+
+-- Secure state snippets receive restricted frame proxies from GetFrameRef().
+-- Those proxies are safe for protected Show/Hide calls, but assigning one to a
+-- SecureActionButton's clickbutton attribute can leak the proxy into Blizzard's
+-- normal click handler. SecureTemplates expects a real Button there and calls
+-- delegate:IsForbidden(), so the result is a FrameXML nil-method error. Keep each
+-- normal/skyriding delegate on a fixed route button configured by ordinary Lua
+-- before combat, and let the secure driver switch visibility only.
+function ABO._isSafeSecureClickDelegate(target)
+    if not target then
+        return false
+    end
+    local getName = target.GetName
+    local isForbidden = target.IsForbidden
+    local click = target.Click
+    if type(getName) ~= "function" or type(isForbidden) ~= "function" or type(click) ~= "function" then
+        return false
+    end
+    local okName, name = pcall(getName, target)
+    local okForbidden, forbidden = pcall(isForbidden, target)
+    return okName and type(name) == "string" and name ~= ""
+        and okForbidden and not forbidden
+end
+
+function ABO._installSkyridingRouteMouseScripts(route, overlay)
+    if not (route and overlay) or route._gripRouteScriptsInstalled then
+        return
+    end
+
+    route:SetScript("OnMouseDown", function(_, mouseButton)
+        if mouseButton == "LeftButton" then
+            ABO._pulseOverlayGlow(overlay)
+        end
+    end)
+    route:SetScript("OnMouseUp", function(_, mouseButton)
+        local manager = ABO
+        local actionButton = route._gripActionButton or overlay._gripActionButton or overlay:GetParent()
+        if mouseButton == "LeftButton" and manager and manager:IsDraggingSequence() then
+            manager:DropSequenceOnButton(actionButton)
+            return
+        end
+        if mouseButton == "RightButton" and manager and manager:IsEditModeEnabled() then
+            manager:OpenPickerForButton(actionButton)
+        elseif mouseButton == "LeftButton" then
+            ABO._pulseOverlayGlow(overlay)
+        end
+    end)
+    route:SetScript("OnEnter", function()
+        local manager = ABO
+        local actionButton = route._gripActionButton or overlay._gripActionButton or overlay:GetParent()
+        if manager and manager:IsDraggingSequence() then
+            manager:ShowDropTooltip(actionButton)
+        else
+            route._gripUsabilityState = overlay._gripUsabilityState
+            ABO._showOverrideTooltip(route)
+        end
+    end)
+    route:SetScript("OnLeave", function()
+        local actionButton = route._gripActionButton or overlay._gripActionButton or overlay:GetParent()
+        if ABO._setDropHighlight then
+            ABO._setDropHighlight(actionButton, false)
+        end
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    route._gripRouteScriptsInstalled = true
+end
+
+function ABO._prepareSkyridingOverlayRouteButton(overlay, contextKey, target)
+    if not (overlay and (contextKey == "normal" or contextKey == "skyriding")) then
+        return nil
+    end
+
+    overlay._gripSkyridingRouteButtons = overlay._gripSkyridingRouteButtons or {}
+    local route = overlay._gripSkyridingRouteButtons[contextKey]
+    local actionButton = overlay._gripActionButton or (overlay.GetParent and overlay:GetParent())
+
+    if not route and actionButton then
+        local overlayName = overlay.GetName and overlay:GetName() or nil
+        local routeName = "GRIPEMS_ABO_Route_"
+            .. ABO._safeGlobalSuffix(overlayName or ABO._getButtonName(actionButton) or tostring(contextKey))
+            .. (contextKey == "skyriding" and "_Skyriding" or "_Normal")
+        route = _G[routeName]
+            or CreateFrame("Button", routeName, overlay, "SecureActionButtonTemplate")
+        overlay._gripSkyridingRouteButtons[contextKey] = route
+    end
+
+    if not route then
+        return nil
+    end
+
+    -- Parent the input route to the visual overlay rather than directly to
+    -- the action button. The overlay's existing vehicle/possess/override/pet
+    -- visibility driver then suppresses the click route automatically on every
+    -- unsupported special bar.
+    if route.SetParent then
+        route:SetParent(overlay)
+    end
+    if route.ClearAllPoints and route.SetAllPoints then
+        route:ClearAllPoints()
+        route:SetAllPoints(overlay)
+    end
+    if route.SetFrameLevel then
+        local overlayLevel = overlay.GetFrameLevel and overlay:GetFrameLevel() or 1
+        route:SetFrameLevel((overlayLevel or 1) + 1)
+    end
+    route:RegisterForClicks("AnyDown")
+    route:EnableMouse(true)
+    route._gripActionButton = actionButton
+    route._gripVisualOverlay = overlay
+    ABO._installSkyridingRouteMouseScripts(route, overlay)
+
+    if route.SetHighlightTexture and not route._gripHighlightStyled then
+        route:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        route:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+        route._gripHighlightStyled = true
+    end
+
+    route:SetAttribute("type", nil)
+    route:SetAttribute("type1", nil)
+    route:SetAttribute("clickbutton", nil)
+    route:SetAttribute("clickbutton1", nil)
+    route._gripClickTarget = nil
+    route:Hide()
+
+    if not ABO._isSafeSecureClickDelegate(target) then
+        return nil
+    end
+
+    -- This assignment intentionally happens only from ordinary out-of-combat
+    -- Lua, so SecureTemplates receives the real GRIP-EMS Button object rather
+    -- than a restricted GetFrameRef proxy when the route is clicked.
+    route:SetAttribute("type1", "click")
+    route:SetAttribute("clickbutton", target)
+    route:SetAttribute("clickbutton1", target)
+    route._gripClickTarget = target
+    return route
+end
+
+function ABO._resetSkyridingOverlayRouteButtons()
+    for _, overlay in pairs(ABO._overlays or {}) do
+        for _, route in pairs(overlay._gripSkyridingRouteButtons or {}) do
+            route:SetAttribute("type", nil)
+            route:SetAttribute("type1", nil)
+            route:SetAttribute("clickbutton", nil)
+            route:SetAttribute("clickbutton1", nil)
+            route._gripClickTarget = nil
+            route:Hide()
+        end
+    end
+end
+
+-- Non-Druid characters do not use the secure form driver, so a normal
+-- action-button overlay that has never been shown before combat needs to be
+-- created before the skyriding driver receives its frame reference. The driver
+-- can then hide it while mounted and reveal it atomically when [mounted] clears.
+function ABO:PrimeSkyridingTransitionOverlayVisuals(overrides)
+    if self:IsRestricted() or type(overrides) ~= "table" then
+        return 0
+    end
+    if ABO.IsDruidFormSupportEnabled and ABO:IsDruidFormSupportEnabled() then
+        -- Druid main-bar overlays are already owned by the form combat driver.
+        return 0
+    end
+
+    local buttons = self:GetActionButtons()
+    local primed, count = {}, 0
+
+    for storageKey, assignment in pairs(overrides) do
+        if type(assignment) == "table" and assignment.seqName then
+            local storedContext, storedButtonName = ABO._splitAssignmentStorageKey(storageKey)
+            local contextKey = assignment.contextKey or storedContext or "normal"
+            local buttonName = assignment.buttonName or storedButtonName
+            local managedButton = ABO._isPrimaryActionButtonName(buttonName)
+                or (assignment.slot and ABO._isLikelyFormActionSlot(assignment.slot))
+
+            if managedButton and (contextKey == "normal" or contextKey == "skyriding") then
+                local info = ABO._findActionButtonInfoForAssignment
+                    and ABO._findActionButtonInfoForAssignment(storageKey, assignment, buttons)
+                    or nil
+                local btn = info and info.frame or (buttonName and _G[buttonName] or nil)
+                local btnName = btn and ABO._getButtonName(btn) or nil
+
+                if btn and btnName and not primed[btnName] then
+                    primed[btnName] = true
+                    local overlay = self:GetOverlay(btn)
+                    if overlay then
+                        if not overlay._gripVisualActive then
+                            ABO._hideOverlayVisualRegions(overlay)
+                            overlay:Hide()
+                        end
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+
+    return count
 end
 
 function ABO:GetOverlay(btn)
@@ -1281,8 +1673,11 @@ function ABO:GetOverlay(btn)
     if not overlay._gripCooldown then
         local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
         cd:SetFrameLevel((btn:GetFrameLevel() or 1) + 2)
+        ABO._styleOverlayCooldownLikeActionButton(cd)
         cd:Hide()
         overlay._gripCooldown = cd
+    else
+        ABO._styleOverlayCooldownLikeActionButton(overlay._gripCooldown)
     end
     ABO._syncOverlayVisualLayer(overlay, btn)
 
@@ -1356,10 +1751,9 @@ function ABO:GetOverlay(btn)
     return overlay
 end
 
-function ABO:HideOverlay(btnOrName, nativeRefreshMode)
+function ABO:HideOverlay(btnOrName)
     local btnName = type(btnOrName) == "string" and btnOrName or ABO._getButtonName(btnOrName)
     local overlay = btnName and self._overlays[btnName]
-    local parentButton = type(btnOrName) == "string" and overlay and overlay._gripActionButton or btnOrName
     if overlay then
         ABO._removeOverlayVisibilityDriver(overlay)
         overlay._gripVisualActive = nil
@@ -1367,14 +1761,17 @@ function ABO:HideOverlay(btnOrName, nativeRefreshMode)
         overlay:SetAttribute("type1", nil)
         overlay:SetAttribute("clickbutton", nil)
         overlay:SetAttribute("clickbutton1", nil)
+        overlay:EnableMouse(true)
         if overlay._gripIcon then
             overlay._gripIcon:Hide()
         end
         overlay._gripLastIconValue = nil
         overlay._gripLastResolvedIconValue = nil
         overlay._gripLastVisualCacheKey = nil
+        overlay._gripLastCooldownRefresh = nil
+        overlay._gripCooldownKind = nil
         if overlay._gripCooldown then
-            overlay._gripCooldown:Hide()
+            ABO._clearOverlayCooldown(overlay._gripCooldown)
         end
         if overlay._gripHotKey then
             overlay._gripHotKey:SetText("")
@@ -1405,11 +1802,6 @@ function ABO:HideOverlay(btnOrName, nativeRefreshMode)
         overlay._gripUsabilityState = nil
         overlay:Hide()
     end
-    if nativeRefreshMode == "bar-enter" or nativeRefreshMode == "suspended" then
-        ABO._scheduleButtonOverrideVisualRelease(parentButton, nativeRefreshMode)
-    else
-        ABO._clearButtonOverrideVisual(parentButton, nativeRefreshMode)
-    end
 end
 
 function ABO:UpdateOverlay(btn, assignment)
@@ -1418,7 +1810,10 @@ function ABO:UpdateOverlay(btn, assignment)
         self:HideOverlay(btn)
         return
     end
-    if not ABO._isButtonEmpty(btn) and not ABO._isVisualGraceActive(btnName) then
+    local assignmentContext = assignment.contextKey or "normal"
+    if assignmentContext ~= "skyriding"
+        and not ABO._isButtonEmpty(btn)
+        and not ABO._isVisualGraceActive(btnName) then
         self:HideOverlay(btn)
         return
     end
@@ -1433,23 +1828,21 @@ function ABO:UpdateOverlay(btn, assignment)
         return
     end
     overlay:SetAttribute("type", nil)
+    -- Skyriding uses the same proven direct secure click delegation as normal
+    -- and Druid-form overrides. Avoid macro /click chaining, which can advance a
+    -- GRIP sequence while WoW blocks the resulting spell action.
     overlay:SetAttribute("type1", "click")
     overlay:SetAttribute("clickbutton", target)
     overlay:SetAttribute("clickbutton1", target)
+    overlay:EnableMouse(true)
+    ABO._ensureOverlayVisibilityDriver(overlay)
     overlay._gripSeqName = assignment.seqName
     overlay._gripVariantIdx = assignment.variantIdx
     overlay._gripVisualActive = true
-    ABO._ensureOverlayVisibilityDriver(overlay)
     ABO._syncOverlayVisualLayer(overlay, btn)
 
-    -- Keep the GRIP visual on its own addon texture instead of writing it onto
-    -- Blizzard's native action button icon. The texture is parented to the real
-    -- action button below border art, while the secure overlay remains a click
-    -- layer only. This prevents empty-slot repaint flicker and avoids drawing
-    -- the custom icon over button borders.
-    if btn._gripABOVisualActive then
-        ABO._clearButtonOverrideVisual(btn, false)
-    end
+    -- Keep the GRIP visual on its own addon texture below the native border;
+    -- the secure overlay remains an input layer only.
     overlay._gripUsesNativeIcon = false
     overlay._gripNativeIcon = nil
     if overlay._gripIcon then
@@ -1485,7 +1878,7 @@ function ABO:RefreshAssignedSequenceVisuals(seqName, pulse)
     end
     for btnName, overlay in pairs(self._overlays) do
         local btn = overlay and overlay._gripActionButton or _G[btnName]
-        local assignment = ABO._getAssignmentForButton(overrides, btn or btnName, btn and ABO._getButtonSlot(btn) or nil)
+        local assignment = ABO._getVisualAssignmentForButton(overrides, btn or btnName, btn and ABO._getButtonSlot(btn) or nil)
         if assignment and assignment.seqName and overlay._gripVisualActive and (not seqName or assignment.seqName == seqName) then
             if overlay._gripActionButton then
                 ABO._syncOverlayVisualLayer(overlay, overlay._gripActionButton)
@@ -1498,6 +1891,3 @@ function ABO:RefreshAssignedSequenceVisuals(seqName, pulse)
     end
 end
 
-function ABO:OnStepAdvanced(_, seqName)
-    self:RefreshAssignedSequenceVisuals(seqName, true)
-end

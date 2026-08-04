@@ -1,8 +1,13 @@
 # GRIP-EMS Actionbar Overrides
 
-**Current release:** 1.0.49
+## Skyriding context
 
-A GRIP-EMS plugin that lets you assign GRIP-EMS sequences to empty actionbar slots without editing GRIP-EMS core files.
+Skyriding is handled as its own action-bar context, like a Druid form bar. Assign a sequence directly to a visible skyriding slot; the assignment remains separate from the same button on the normal bar and routes directly to the compiled GRIP-EMS sequence button.
+Normal and skyriding mouse routes are prepared as separate secure buttons before combat. The protected state driver switches only their visibility, avoiding restricted frame proxies in Blizzard's delegated-click attributes while still restoring the normal icon and click route immediately after an in-combat dismount.
+
+**Current release:** 1.0.74
+
+A GRIP-EMS plugin that assigns GRIP-EMS sequences to normal, Druid-form, and skyriding action-bar contexts without editing GRIP-EMS core files.
 
 ## Requirements
 
@@ -11,11 +16,11 @@ A GRIP-EMS plugin that lets you assign GRIP-EMS sequences to empty actionbar slo
 
 ## Features
 
-- Right-click an empty actionbar slot to assign a GRIP-EMS sequence.
+- Right-click an empty normal/form slot, or a visible occupied skyriding slot, to assign a GRIP-EMS sequence.
 - First-class action-button discovery and key routing for Blizzard, ElvUI, and EllesmereUI Action Bars, with existing Bartender4 compatibility retained.
-- Drag a sequence from the GRIP-EMS sequence list onto an empty actionbar slot.
+- Drag a sequence from the GRIP-EMS sequence list onto an empty normal/form slot or a visible skyriding slot.
 - Global, per-specialization, and per-talent-loadout override profiles.
-- Druid-only independent Human/Caster, Cat Form, Bear Form, and Moonkin Form contexts.
+- Independent Normal/Caster, Druid form, and Skyriding assignment contexts.
 - Secure actionbar key routing with modifier-variant support.
 - Current/next/fixed sequence icons, normal/charge/loss-of-control cooldown swipes, usability dimming, range tint, pressed glow, labels, and tooltips.
 - A native-style **Form Keybinds** section in the GRIP-EMS Keybind tab for reviewing and clearing inactive Druid form bindings.
@@ -42,6 +47,8 @@ On Druids, assignments are scoped to the active main-bar context. The same visib
 
 Out of combat, ABO keeps the tested 1.0.33 binding path unchanged. Before combat, it also preloads the saved Human/form routes into a separate secure combat-only layer so `[form:N]` state changes can switch the live sequence target without protected rebinding.
 
+The visual texture for every saved inactive Druid context is also primed out of combat. This allows the first form switch after `/reload` to show its assigned sequence icon immediately in combat, even when the character logged in or reloaded in a form with no override on that slot. The same preload now includes the form-specific mouse-click target, so the visible action button becomes clickable on the secure form transition instead of waiting for a later Lua refresh. The cooldown renderer also uses the securely selected shapeshift spell as a fallback GCD source, so a newly revealed form sequence icon shows the form-change swipe even when its current sequence spell has not begun reporting that GCD yet.
+
 Existing assignments created before form-context support remain on the normal Human/Caster context. Non-Druid stance/form/bonus bars are intentionally unsupported for now and remain suspended until tested class by class.
 
 ## Form Keybinds
@@ -52,13 +59,13 @@ It shows every saved Human/form override in the active ABO profile, including bi
 
 The section defaults to collapsed after login, reload, and reopening the GRIP-EMS window so it cannot first-paint over content below it.
 
-## Skyriding and combat dismounts
+## Skyriding behavior
 
-ABO keeps its normal sequence binding prepared underneath skyriding. A separate high-priority secure pass-through layer temporarily gives the same key back to its original native WoW binding while the skyriding bar is active.
+Skyriding is treated as a separate main-bar context, following the same storage and secure-routing model used for Druid form bars. The same physical action button can therefore have one assignment on the normal bar and a different assignment on the skyriding page.
 
-Because the sequence binding underneath is never removed, dismounting during combat can expose the ABO binding immediately without rebuilding protected bindings after combat ends.
+Assignments are created while the skyriding page is visible. Occupied skyriding ability slots are allowed even when **Only empty slots** is enabled. Out of combat, ABO preloads a secure skyriding matrix that binds the slot's normal hotkey directly to the compiled GRIP-EMS sequence button. Mouse clicks use the same direct secure delegation already used by normal and Druid-form overrides. Unassigned skyriding slots keep their native abilities.
 
-Vehicle, possess, override, and pet-battle bars continue to fully suspend ABO.
+Explicit skyriding assignments bypass GRIP-EMS's native pass-through decision, but keep its normal sequence execution body. GRIP's dismount preparation is allowed only when the game's **Auto Dismount in Flight** option is enabled; ABO does not inject a separate `/dismount` or `/cancelform` macro. Vehicle, possess, non-skyriding override, and pet-battle bars remain unsupported and continue to suspend Actionbar Overrides.
 
 ## Options
 
@@ -106,17 +113,5 @@ A small compatibility bridge remains in `ActionBarOverrides/Compat.lua` for secu
 ## Known limits
 
 - Form Keybinds are intentionally limited to Druids for now.
-- Secure binding changes cannot be rebuilt during combat; the skyriding pass-through design avoids that for the supported skyriding transition path.
+- New or changed assignments still require an out-of-combat refresh; saved skyriding routes are preloaded so the supported bar transition itself can occur securely.
 - Action-bar addons outside the explicitly supported providers may still need compatibility testing, especially when they create private secure buttons or custom binding commands.
-
-
-## Form-switch diagnostics
-
-Read-only diagnostics remain available for validating secure Druid form routing:
-
-- `/gems abo switchdebug on`
-- Reproduce the form switch while in combat.
-- `/gems abo switchdebug dump`
-- `/gems abo switchdebug off`
-
-The logger compares the active form context, expected binding matrix, last prepared secure matrix, active assignments, actionbar state, and skyriding driver state.

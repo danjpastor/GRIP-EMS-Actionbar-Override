@@ -1,3 +1,152 @@
+# Changelog
+
+## 1.0.74 - Secure Click Delegate Hotfix
+
+- Fixed the Blizzard `SecureTemplates.lua` `IsForbidden` nil-method error that could occur after the 1.0.73 mounted/skyriding secure overlay transition.
+- Replaced combat-time `clickbutton` target rewrites with separate normal and skyriding secure route buttons configured out of combat.
+- The secure skyriding state handler now switches only route visibility and never stores a restricted `GetFrameRef()` proxy in Blizzard's delegated-click attribute.
+- Rejects invalid or forbidden sequence-button delegates before they can be assigned to a secure click route.
+- Preserves the mounted `/reload` icon restoration, combat-dismount hotkey restoration, cooldown behavior, Druid routing, profiles, and SavedVariables.
+
+## 1.0.73
+
+- Fixed the missing normal sequence icon after reloading while mounted, entering combat, and dismounting.
+- Normal and skyriding overlay parents now switch through the same secure state driver as their hotkey routes.
+- Added dormant normal-overlay preparation for non-Druid characters so combat dismounts do not require protected frame creation or visibility changes.
+- Preserved Druid form routing, cooldown behavior, skyriding assignments, and SavedVariables.
+
+## 1.0.72 - Combat Dismount Route Restoration
+
+### Fixed
+
+- Fixed normal GRIP-EMS sequence bindings not returning after starting combat while mounted and then dismounting.
+- Mounted skyriding refreshes no longer rebuild the dormant normal binding owner from the visible skyriding action page.
+- Prepares normal/caster direct-assignment routes independently of the currently displayed page, so the secure skyriding route can release back to them immediately in combat.
+- Preserves previously prepared macro-stub routes while mounted when they do not conflict with a direct assignment.
+- Keeps skyriding assignments, native skyriding pass-through, Druid form routing, cooldown behavior, and SavedVariables unchanged.
+
+## 1.0.71 - Release Cleanup Crash Hotfix
+
+- Fixed `_textureValueEquals` being removed during the 1.0.70 cleanup while the overlay icon refresh still called it.
+- Restores the small texture comparison helper exactly as used by the tested 1.0.69 renderer.
+- Prevents sequence overlay refreshes and the Diagnostics transition refresh from erroring.
+- No secure routing, cooldown selection, skyriding, options, API, or SavedVariables behavior changes.
+
+## 1.0.70 - Release Cleanup
+
+- Removed the retired form-switch debug capture console and its event-time snapshot timers now that secure Druid routing is stable.
+- Removed the obsolete native action-button icon mutation path; sequence artwork now has one authoritative overlay-based renderer.
+- Removed the empty legacy skyriding pass-through driver superseded by the secure skyriding context router.
+- Removed dead callbacks, unexposed setters, no-op migration blocks, and stale test-build commentary.
+- Fixed the Diagnostics **Reset visuals** action so it rebuilds overlays from the actual overlay registry instead of referencing an undefined variable.
+- No SavedVariables migration or intended gameplay, cooldown, Druid form, or skyriding behavior changes.
+
+## 1.0.69 - Sequence Step Cooldown Isolation
+
+### Fixed
+
+- Fixed a completed sequence step's longer spell cooldown remaining over the icon for the next step.
+- Separates the current step's own spell cooldown from the shared global cooldown instead of requesting one combined timer.
+- A full spell cooldown is now shown only when it belongs to the spell represented by the currently displayed sequence icon.
+- The global-cooldown swipe is selected independently through the API's `isOnGCD` state and remains available when enabled.
+- Clears the previous DurationObject and bypasses the visual refresh throttle whenever the displayed sequence step changes.
+- Restricts the Druid shapeshift fallback to the form-change GCD only, preventing a form spell's longer cooldown from covering the sequence.
+- Preserves the native action-bar swipe styling introduced in 1.0.68 and all secure Druid/skyriding behavior.
+
+## 1.0.68 - Native Action-Bar Cooldown Styling
+
+### Changed
+
+- Updated GRIP-EMS sequence cooldown swipes to match Blizzard's normal action-button appearance.
+- Removed the bright leading edge from the custom cooldown sweep.
+- Disabled the completion bling/glow animation.
+- Uses the same black 80%-opacity swipe tint as the native action bar.
+- Insets the cooldown sweep to the same visual boundary as Blizzard action buttons.
+- Preserves all 1.0.67 cooldown detection and rendering fixes, including normal cooldowns, charges, loss of control, global cooldowns, and Druid form transitions.
+
+## 1.0.67 - Cooldown Swipe Rendering Repair
+
+### Fixed
+
+- Fixed all GRIP-EMS sequence cooldown swipes being suppressed on current WoW clients.
+- Current cooldown APIs return zero-span DurationObjects for inactive timers; Actionbar Overrides now checks the companion non-secret `isActive` fields before choosing loss-of-control, charge, normal, or global-cooldown timers.
+- Prevents an inactive loss-of-control timer from clearing the cooldown frame before the real spell cooldown can render.
+- Uses the public step spell ID when available, with the parsed spell name retained as a compatibility fallback.
+- Explicitly keeps swipe drawing enabled on custom cooldown frames and restores visibility on the legacy numeric fallback path.
+- Preserves the 1.0.64-1.0.66 Druid form icon, secure click-routing, and form-GCD fixes without SavedVariables changes.
+
+## 1.0.66 - Druid Form Global Cooldown Swipe
+
+### Fixed
+
+- Fixed a newly revealed Druid form sequence icon not showing the global-cooldown swipe caused by the form change.
+- Uses the shapeshift spell from the securely selected form context as a GCD-only fallback when the new sequence step does not yet expose the active global cooldown.
+- Forces the combat-safe form-transition visual pass to bypass the ordinary 50 ms cooldown-refresh throttle.
+- Clears stale cooldown timing state when an override visual is deactivated or hidden.
+- Retains the 1.0.64 first-combat icon preload, the 1.0.65 immediate secure click routing, skyriding behavior, and SavedVariables schema without migration.
+
+## 1.0.65 - Immediate Druid Form Click Routing
+
+### Fixed
+
+- Fixed the visible Actionbar Override button briefly remaining unavailable or retaining its previous click target after an in-combat Druid form switch.
+- Preloads a per-action-button mouse-click route for every saved Human/Caster, Cat, Bear, and Moonkin context alongside the existing secure hotkey matrix.
+- The secure Druid form handler now switches the hotkey target and overlay click target together during the same protected `[form:N]` transition.
+- Switching to a form with no override securely hides and disarms the previous override click layer so the native action button remains available.
+- Retains the 1.0.64 first-combat icon preload, direct skyriding execution, and SavedVariables schema without migration.
+
+## 1.0.64 - First-Combat Druid Icon Preload Fix
+
+### Fixed
+
+- Fixed saved Cat, Bear, Moonkin, or Caster sequence icons being absent during the first in-combat form switch after `/reload` when the login form had no override on that slot.
+- Inactive saved Druid contexts now prime a dormant visual overlay out of combat, matching the secure form routes that were already preloaded.
+- Combat-safe form refreshes now treat the assignment selected by the secure Druid matrix as authoritative even when the native form slot contains an ability.
+- Switching into an unassigned form still removes the previous form's sequence artwork immediately.
+- Does not alter the working secure Druid bindings or skyriding execution path.
+
+## 1.0.63 - Combat Form Visual Deactivation Fix
+
+### Fixed
+
+- Fixed a Cat Form sequence icon remaining visible after switching back to an unassigned Moonkin or Caster-form slot during combat.
+- Combat-safe visual refreshes now actively hide stale sequence artwork when the secure Druid matrix switches to a context with no override.
+- Keeps the protected overlay and preloaded secure key routing untouched, so the correct native action continues to fire while Blizzard's native icon becomes visible immediately.
+- Clears stale visual caches so returning to the assigned form resolves and displays the current sequence icon correctly.
+
+## 1.0.62 - Direct Skyriding Execution and Combat Form Visual Fix
+
+### Fixed
+
+- Replaced the skyriding macro `/click` handoff with direct secure bindings to GRIP-EMS compiled sequence buttons. This prevents the sequence cursor from advancing while WoW blocks the actual spell action.
+- Mouse clicks on assigned skyriding slots now use the same direct secure click delegation as existing normal and Druid-form overrides.
+- Explicit skyriding assignments bypass only GRIP-EMS's native skyriding pass-through branch.
+- GRIP-EMS's dismount preparation now runs only when the game's `autoDismountFlying` option is enabled. The addon does not inject its own `/dismount` or `/cancelform` macro commands.
+- Restored the original 1.0.49 Druid secure combat driver unchanged.
+- Fixed Druid form icons remaining on the previous form's sequence during combat by resolving visuals from the active secure form matrix instead of lagging readable form APIs.
+
+### Changed
+
+- Added a dedicated secure skyriding context driver that is preloaded out of combat and activates only on the skyriding page.
+- Normal, Druid-form, and skyriding assignments remain independent, while unsupported vehicle, possess, generic override, and pet-battle bars continue to suspend the addon.
+- Unassigned skyriding keys fall back to their native action-bar commands.
+
+## 1.0.61 - Skyriding Context Reimplementation
+
+### Added
+
+- Rebuilt skyriding support from the clean 1.0.49 codebase.
+- Treats the skyriding page as an independent action-bar context, matching the existing Druid form-bar model.
+- Allows assignments on occupied skyriding ability slots without changing the empty-slot rule for normal bars.
+- Preloads secure skyriding bindings and switches them in combat through the existing context driver.
+- Executes assigned sequences through the real visible skyriding button using GRIP-EMS's native key-down sequence handoff.
+
+### Changed
+
+- Removed the old native skyriding pass-through layer from assigned keys. Unassigned slots continue to use their native abilities.
+- Skyriding assignments remain separate from normal and Druid-form assignments.
+- Skyriding overlays are visual-only so clicks reach the actual securely armed action button.
+
 ## 1.0.49 - Charge and Loss-of-Control Cooldowns
 
 ### Added

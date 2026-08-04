@@ -273,6 +273,10 @@ end
 -- forms/stances use a context-prefixed key so ActionButton1 in Cat Form, Bear
 -- Form, Moonkin Form, etc. can each have independent GRIP-EMS assignments.
 function ABO._getActiveFormContext()
+    if ABO.IsSkyridingBarActive and ABO:IsSkyridingBarActive() then
+        return "skyriding", "Skyriding", true, 0, nil, nil
+    end
+
     -- Keep form-bar override contexts restricted to Druid for now.  Other
     -- shapeshift/stance/bonus bars continue to be treated as special bars and
     -- are suspended so ABO does not accidentally claim unsupported class bars.
@@ -407,7 +411,7 @@ function ABO._getAssignmentStorageKeyForButtonName(btnName, slot)
     return tostring(btnName)
 end
 
-function ABO._getAssignmentForButton(overrides, btnOrName, slot)
+function ABO._getAssignmentForButtonInContext(overrides, btnOrName, slot, contextKey)
     if not overrides then
         return nil, nil, nil
     end
@@ -416,22 +420,18 @@ function ABO._getAssignmentForButton(overrides, btnOrName, slot)
         return nil, nil, nil
     end
     slot = slot or (type(btnOrName) ~= "string" and ABO._getButtonSlot(btnOrName) or nil)
-    local storageKey = ABO._getAssignmentStorageKeyForButtonName(btnName, slot)
-    local assignment = storageKey and overrides[storageKey]
+    contextKey = contextKey or "normal"
+    local usesContext = contextKey ~= "normal"
+        and (ABO._isPrimaryActionButtonName(btnName) or ABO._isLikelyFormActionSlot(slot))
+    local storageKey = usesContext and (tostring(contextKey) .. "::" .. tostring(btnName)) or tostring(btnName)
+    local assignment = overrides[storageKey]
     if assignment then
         return assignment, storageKey, btnName
     end
 
-    -- Preserve assignments when the player changes between equivalent Blizzard,
-    -- ElvUI, EllesmereUI, and Bartender frames. Existing data remains stored
-    -- under its original frame name; canonical identities are only used as a
-    -- compatibility lookup, so no destructive SavedVariables migration occurs.
     local canonicalID = ABO._getCanonicalButtonID and ABO._getCanonicalButtonID(btnName, slot) or nil
     if canonicalID then
-        local expectedContext = nil
-        if ABO._usesFormContextForButton(btnName, slot) then
-            expectedContext = ABO:GetActiveFormContextKey()
-        end
+        local expectedContext = usesContext and contextKey or nil
         for candidateKey, candidate in pairs(overrides) do
             if type(candidate) == "table" and candidate.seqName then
                 local candidateContext = ABO._splitAssignmentStorageKey(candidateKey)
@@ -449,6 +449,16 @@ function ABO._getAssignmentForButton(overrides, btnOrName, slot)
         end
     end
     return nil, storageKey, btnName
+end
+
+function ABO._getAssignmentForButton(overrides, btnOrName, slot)
+    local contextKey = "normal"
+    local btnName = type(btnOrName) == "string" and btnOrName or ABO._getButtonName(btnOrName)
+    slot = slot or (type(btnOrName) ~= "string" and ABO._getButtonSlot(btnOrName) or nil)
+    if btnName and ABO._usesFormContextForButton(btnName, slot) then
+        contextKey = ABO:GetActiveFormContextKey()
+    end
+    return ABO._getAssignmentForButtonInContext(overrides, btnOrName, slot, contextKey)
 end
 
 function ABO._storageKeyMatchesActiveContext(storageKey)
@@ -473,6 +483,9 @@ function ABO._getContextLabelForAssignment(storageKey, assignment)
     end
     local contextKey = ABO._splitAssignmentStorageKey(storageKey)
     if contextKey then
+        if contextKey == "skyriding" then
+            return "Skyriding"
+        end
         local spellID = contextKey:match("^form:spell:(%d+)$")
         local spellName = GetABOSpellDisplayName(spellID)
         if spellName then

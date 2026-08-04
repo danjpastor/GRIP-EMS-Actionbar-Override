@@ -382,7 +382,8 @@ function ABO:OpenPickerForButton(btn)
     local overrides = ABO._getSlotOverrides(sv, true)
     local current, storageKey = ABO._getAssignmentForButton(overrides, btn, slot)
     local empty = ABO._isActionSlotEmpty(slot)
-    if not current and sv.onlyEmptySlots and not empty then
+    local activeContextKey = ABO.GetActiveFormContextKey and ABO:GetActiveFormContextKey() or "normal"
+    if not current and sv.onlyEmptySlots and activeContextKey ~= "skyriding" and not empty then
         return
     end
 

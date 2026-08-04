@@ -1,7 +1,5 @@
-local ADDON_NAME, NS = ...
+local _, NS = ...
 local GRIPEMS = NS.GRIPEMS or _G.GRIPEMS
-local D = GRIPEMS and GRIPEMS.Defaults or {}
-local L = LibStub("AceLocale-3.0"):GetLocale("GRIP-EMS", true)
 local ABO = NS.ActionBarOverrides
 
 function ABO:IsDraggingSequence()
@@ -113,7 +111,8 @@ function ABO:CanDropSequenceOnButton(btn)
     if current then
         return true
     end
-    return (not sv.onlyEmptySlots) or ABO._isActionSlotEmpty(slot)
+    local contextKey = ABO.GetActiveFormContextKey and ABO:GetActiveFormContextKey() or "normal"
+    return contextKey == "skyriding" or (not sv.onlyEmptySlots) or ABO._isActionSlotEmpty(slot)
 end
 
 function ABO:DropSequenceOnButton(btn)
@@ -339,10 +338,6 @@ function ABO:RefreshOverlays()
             if overlay and overlay._gripVisualActive then
                 ABO._hideOverlayVisualRegions(overlay)
             end
-            local btn = overlay and overlay._gripActionButton
-            if btn and btn._gripABOVisualActive then
-                ABO._scheduleButtonOverrideVisualRelease(btn, "bar-enter")
-            end
         end
         return
     end
@@ -362,6 +357,13 @@ function ABO:RefreshOverlays()
             self:HideOverlay(name)
         end
     end
+
+    -- Pre-create the visual texture for saved inactive Druid contexts. Without
+    -- this, the secure key route works after /reload but the first in-combat
+    -- form switch has no icon object to reveal until combat ends.
+    if self.PrimeDruidFormOverlayVisuals then
+        self:PrimeDruidFormOverlayVisuals(overrides)
+    end
 end
 
 function ABO:AssignSequenceToButton(btn, seqName, variantIdx)
@@ -376,7 +378,8 @@ function ABO:AssignSequenceToButton(btn, seqName, variantIdx)
         ABO:PrintMessage("Actionbar Overrides can only be edited out of combat.")
         return
     end
-    if sv.onlyEmptySlots and not ABO._isActionSlotEmpty(slot) then
+    local activeContextKey = ABO.GetActiveFormContextKey and ABO:GetActiveFormContextKey() or "normal"
+    if sv.onlyEmptySlots and activeContextKey ~= "skyriding" and not ABO._isActionSlotEmpty(slot) then
         ABO:PrintMessage("Actionbar Overrides can only be assigned to empty action bar slots.")
         return
     end
@@ -548,24 +551,6 @@ function ABO:SetShowUsability(enabled)
     self:RefreshAssignedSequenceVisuals(nil, false)
 end
 
-function ABO:SetDimUnusable(enabled)
-    local sv = ABO._ensureSV()
-    if not sv then
-        return
-    end
-    sv.dimUnusable = enabled and true or false
-    self:RefreshAssignedSequenceVisuals(nil, false)
-end
-
-function ABO:SetShowOutOfRangeTint(enabled)
-    local sv = ABO._ensureSV()
-    if not sv then
-        return
-    end
-    sv.showOutOfRangeTint = enabled and true or false
-    self:RefreshAssignedSequenceVisuals(nil, false)
-end
-
 function ABO:GetAssignmentRows()
     local sv = ABO._ensureSV()
     local overrides = ABO._getSlotOverrides(sv, true) or {}
@@ -584,7 +569,11 @@ function ABO:GetAssignmentRows()
                 key = ABO._getPrimaryRawKeyForButton(info.frame)
             end
             local sequenceAvailable = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx) and true or false
-            local emptyOK = (not info) or (not sv.onlyEmptySlots) or ABO._isActionSlotEmpty(info.slot)
+            local assignmentContext = contextKey or assignment.contextKey or "normal"
+            local emptyOK = assignmentContext == "skyriding"
+                or (not info)
+                or (not sv.onlyEmptySlots)
+                or ABO._isActionSlotEmpty(info.slot)
             rows[#rows + 1] = {
                 storageKey = storageKey,
                 buttonName = btnName,
