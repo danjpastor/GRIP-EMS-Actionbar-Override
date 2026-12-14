@@ -1,24 +1,35 @@
 # GRIP-EMS Actionbar Overrides
 
-## Skyriding context
+A plugin for [GRIP-EMS](https://www.curseforge.com/wow/addons/grip-enhanced-macro-sequencer) that assigns sequences to normal, Druid-form, and skyriding action bars without editing GRIP-EMS itself.
 
-Skyriding is handled as its own action-bar context, like a Druid form bar. Assign a sequence directly to a visible skyriding slot; the assignment remains separate from the same button on the normal bar and routes directly to the compiled GRIP-EMS sequence button.
-Normal and skyriding mouse routes are prepared as separate secure buttons before combat. The protected state driver switches only their visibility, avoiding restricted frame proxies in Blizzard's delegated-click attributes while still restoring the normal icon and click route immediately after an in-combat dismount.
+## What's new in 1.0.86
 
-**Current release:** 1.0.74
+- Fixed Retail mouse clicks that advanced a sequence without casting. Mouse clicks and keybinds still share the same sequence state.
+- Replacing or removing a sequence no longer lets the old button advance while the bar refreshes.
+- Dropping a sequence onto the action bar no longer casts or advances it on release. A normal click afterward still works.
 
-A GRIP-EMS plugin that assigns GRIP-EMS sequences to normal, Druid-form, and skyriding action-bar contexts without editing GRIP-EMS core files.
+## Compatibility
 
-## Requirements
+- WoW Retail 12.1.7 and 12.1.5; WoW Forever 1.60.1.
+- Requires GRIP-EMS 2.3.7+ with Plugin/Public API v3. The new direct mouse-click path is enabled for GRIP-EMS 2.4.25 on supported Retail clients. WoW Forever retains its existing click behavior.
+- Mouse and keybind casting were verified in Retail 12.1.7 with GRIP-EMS 2.4.25. The retired-button and drag-release cases passed offline regression tests.
 
-- GRIP-EMS v2.3.7 or newer (latest published release reviewed: v2.3.16)
-- GRIP-EMS Plugin/Public API v3
+## Installation and setup
+
+1. Install GRIP-EMS and [Actionbar Overrides](https://www.curseforge.com/wow/addons/grip-ems-actionbutton-override) for the same WoW client.
+2. Out of combat, unlock override editing if needed with `/gems aboverride edit on`.
+3. Right-click a supported action slot to choose a sequence, or drag a sequence from the GRIP-EMS sequence list onto the slot. **Assigning to an occupied slot replaces its current action.**
+4. Use the slot's keybind or left-click to run the sequence. Open settings with `/gems abo options`.
+
+## Report a bug
+
+[Open a GitHub issue](https://github.com/danjpastor/GRIP-EMS-Actionbar-Override/issues). Include your WoW version (Retail or Forever), GRIP-EMS and Actionbar Overrides versions, action-bar addon if any, and steps to reproduce. If it affects input, note whether it happens with a mouse click, keybind, or both.
 
 ## Features
 
-- Right-click an empty normal/form slot, or a visible occupied skyriding slot, to assign a GRIP-EMS sequence.
+- Right-click a supported normal/form or skyriding action slot to assign a GRIP-EMS sequence, including occupied slots, on clients that allow the picker to pass through native mouse input.
 - First-class action-button discovery and key routing for Blizzard, ElvUI, and EllesmereUI Action Bars, with existing Bartender4 compatibility retained.
-- Drag a sequence from the GRIP-EMS sequence list onto an empty normal/form slot or a visible skyriding slot.
+- Drag a sequence from the GRIP-EMS sequence list onto a supported action slot, including occupied slots.
 - Global, per-specialization, and per-talent-loadout override profiles.
 - Independent Normal/Caster, Druid form, and Skyriding assignment contexts.
 - Secure actionbar key routing with modifier-variant support.
@@ -28,6 +39,12 @@ A GRIP-EMS plugin that assigns GRIP-EMS sequences to normal, Druid-form, and sky
 - Diagnostic and repair commands.
 - Defensive `/castsequence` and `/castrandom` cleanup for empty comma entries.
 - Cached sequence visual data to reduce refresh cost on large or complex sequences.
+
+Profile choices are shown only when the current client exposes the required specialization or saved-loadout identity APIs. On WoW Forever, assignments use the Global profile; saved specialization/loadout profile data is preserved for use on a client that supports those modes.
+
+Assigning a sequence to an occupied normal/form slot removes its current action before applying the override. Opening or canceling the right-click picker leaves the action untouched. Assignment changes require being out of combat with edit mode unlocked.
+
+If the client rejects the right-click picker layer, drag the sequence from the GRIP-EMS list and release it over the action button. Drag assignment is available on supported visible buttons even when the picker is unavailable.
 
 
 ## Third-party action bars
@@ -63,7 +80,7 @@ The section defaults to collapsed after login, reload, and reopening the GRIP-EM
 
 Skyriding is treated as a separate main-bar context, following the same storage and secure-routing model used for Druid form bars. The same physical action button can therefore have one assignment on the normal bar and a different assignment on the skyriding page.
 
-Assignments are created while the skyriding page is visible. Occupied skyriding ability slots are allowed even when **Only empty slots** is enabled. Out of combat, ABO preloads a secure skyriding matrix that binds the slot's normal hotkey directly to the compiled GRIP-EMS sequence button. Mouse clicks use the same direct secure delegation already used by normal and Druid-form overrides. Unassigned skyriding slots keep their native abilities.
+Assignments are created while the skyriding page is visible. Occupied skyriding ability slots are supported. Out of combat, ABO preloads a secure skyriding matrix that binds the slot's normal hotkey directly to the compiled GRIP-EMS sequence button. On the reviewed Retail combination, physical left-clicks run the step directly; other supported combinations retain the existing click route. Unassigned skyriding slots keep their native abilities.
 
 Explicit skyriding assignments bypass GRIP-EMS's native pass-through decision, but keep its normal sequence execution body. GRIP's dismount preparation is allowed only when the game's **Auto Dismount in Flight** option is enabled; ABO does not inject a separate `/dismount` or `/cancelform` macro. Vehicle, possess, non-skyriding override, and pet-battle bars remain unsupported and continue to suspend Actionbar Overrides.
 

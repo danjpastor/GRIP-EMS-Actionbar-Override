@@ -286,7 +286,10 @@ function ABO._writeFormCombatMatricesToDriver(matrices)
         for _, token in ipairs(ABO._FORM_COMBAT_TOKENS) do
             local target = route.targets and route.targets[token] or nil
             driver:SetAttribute("formoverlayassigned_" .. token .. "_" .. i, target and "1" or nil)
-            if target then
+            local key = "aboMouseForm_" .. token
+            local direct = target and ABO._prepareRetailMouseStep(route.overlay, key, target)
+            driver:SetAttribute("formoverlaymouse_" .. token .. "_" .. i, direct and key or nil)
+            if target and not direct then
                 SecureHandlerSetFrameRef(driver, "formoverlaytarget_" .. token .. "_" .. i, target)
             end
         end
@@ -905,6 +908,9 @@ function ABO:SetEnabled(enabled)
         return
     end
     sv.enabled = enabled and true or false
+    if self.RefreshButtonHooks then
+        self:RefreshButtonHooks()
+    end
     if sv.enabled then
         self:ScheduleRefresh("enabled", 0)
     else

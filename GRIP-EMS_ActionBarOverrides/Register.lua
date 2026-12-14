@@ -72,7 +72,22 @@ function ABO:_SubscribeAPIEvents()
     end)
     on("LOADOUT_CHANGED", function()
         if self.InvalidateSequenceCaches then self:InvalidateSequenceCaches() end
-        self:ScheduleRefresh("loadout-changed")
+        -- Do not rely solely on a coalesced scheduled refresh here. A talent
+        -- transition can already have queued a refresh while the previous config
+        -- was active, causing this later loadout notification to be discarded.
+        -- Reconcile the profile immediately when secure state permits it.
+        if self.IsRestricted and self:IsRestricted() then
+            self.pendingRefresh = true
+        else
+            if self.UpdateActiveProfileContext then
+                self:UpdateActiveProfileContext("loadout-changed", true)
+            end
+            if self.Refresh then
+                self:Refresh("loadout-changed")
+            else
+                self:ScheduleRefresh("loadout-changed", 0)
+            end
+        end
         NotifyOptions()
     end)
     on("CONTEXT_CHANGED", function()
@@ -283,29 +298,41 @@ function ABO:AddSequenceListHint()
     if not (SL and SL.root and SL.scrollBox and UI) then
         return
     end
-    if SL.overrideHint then
-        if SL.overrideHint.Show then SL.overrideHint:Show() end
-        return
-    end
-    local anchor = SL.classFilterCheck or SL.searchBox
+    local anchor = SL.otherCharsCheck or SL.classFilterCheck or SL.searchBox
     if not anchor then
         return
     end
     local C = UI.Colors or {}
-    local hint = SL.root:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local hint = SL.overrideHint or SL.root:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     if UI.SetFont then
         UI:SetFont(hint, 10)
     end
-    hint:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 2, -2)
-    hint:SetPoint("TOPRIGHT", SL.root, "TOPRIGHT", -8, -2)
+    hint:ClearAllPoints()
+    hint:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 2, -4)
+    hint:SetWidth(math.max(1, SL.root:GetWidth() - 16))
+    hint:SetWordWrap(true)
     hint:SetJustifyH("LEFT")
-    hint:SetText("Drag a sequence to an empty action slot, or right-click an empty slot to assign one.")
+    hint:SetText("Drag a sequence to an action slot, or right-click a slot to assign one.")
+    hint:SetHeight(0)
+    hint:SetHeight(math.max(12, hint:GetStringHeight()))
+    hint:Show()
     if C.textMuted and C.textMuted.GetRGBA then
         hint:SetTextColor(C.textMuted:GetRGBA())
     else
         hint:SetTextColor(0.6, 0.6, 0.6)
     end
     SL.overrideHint = hint
+
+    if SL.root.HookScript and not SL.root._aboHintLayoutHooked then
+        local function refreshHint()
+            if ABO.pluginEnabled then
+                ABO:AddSequenceListHint()
+            end
+        end
+        SL.root:HookScript("OnSizeChanged", refreshHint)
+        SL.root:HookScript("OnShow", refreshHint)
+        SL.root._aboHintLayoutHooked = true
+    end
 
     if SL.scrollBox.ClearAllPoints then
         SL.scrollBox:ClearAllPoints()

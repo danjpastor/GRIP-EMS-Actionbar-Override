@@ -1,11 +1,11 @@
-## Interface: 120001, 120005, 120007, 120100
+## Interface: 120001, 120005, 120007, 120100, 120105, 120107, 16001
 ## Title: |cFF00CC66GRIP|r-EMS Actionbar Overrides
 ## Notes: Assign GRIP-EMS sequences to normal, Druid form, and skyriding action bars.
 ## Author: Daxomault
-## Version: 1.0.74
+## Version: 1.0.86
 ## RequiredDeps: GRIP-EMS
 ## X-GRIP-EMS-Min-Version: v2.3.7
-## X-GRIP-EMS-Reviewed-Version: v2.3.16
+## X-GRIP-EMS-Reviewed-Version: v2.4.25
 ## SavedVariablesPerCharacter: GRIPEMS_ABO_CHAR
 ## IconTexture: Interface\Icons\Ability_Rogue_MasterOfSubtlety
 ## Category: Combat

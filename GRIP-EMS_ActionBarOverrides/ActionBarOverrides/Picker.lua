@@ -381,12 +381,6 @@ function ABO:OpenPickerForButton(btn)
 
     local overrides = ABO._getSlotOverrides(sv, true)
     local current, storageKey = ABO._getAssignmentForButton(overrides, btn, slot)
-    local empty = ABO._isActionSlotEmpty(slot)
-    local activeContextKey = ABO.GetActiveFormContextKey and ABO:GetActiveFormContextKey() or "normal"
-    if not current and sv.onlyEmptySlots and activeContextKey ~= "skyriding" and not empty then
-        return
-    end
-
     local names = ABO._getSequenceNames()
     self:ShowPickerMenu(btn, btnName, slot, current, names, storageKey)
 end

@@ -1,6 +1,7 @@
 local _, NS = ...
 local GRIPEMS = NS.GRIPEMS or _G.GRIPEMS
 local ABO = NS.ActionBarOverrides
+local unpackValues = unpack or (table and table.unpack)
 
 function ABO._safeGlobalSuffix(s)
     return tostring(s or "unknown"):gsub("[^%w_]", "_")
@@ -1430,6 +1431,7 @@ function ABO:PrimeDruidFormOverlayVisuals(overrides)
                         overlay:SetAttribute("type1", nil)
                         overlay:SetAttribute("clickbutton", nil)
                         overlay:SetAttribute("clickbutton1", nil)
+                        overlay:SetAttribute("aboMouseRoute", nil)
                         overlay:EnableMouse(true)
                         ABO._hideOverlayVisualRegions(overlay)
                         overlay:Hide()
@@ -1466,6 +1468,15 @@ function ABO._isSafeSecureClickDelegate(target)
         and okForbidden and not forbidden
 end
 
+-- OnMouseUp can assign a sequence before the protected OnClick runs for
+-- that same physical release. Mark the release before assignment clears drag state.
+local function suppressDragReleaseClick(frame)
+    if frame._aboMouseWrapped and frame:GetAttribute("aboMouseRoute")
+        and not (InCombatLockdown and InCombatLockdown()) then
+        frame:SetAttribute("aboMouseDropRelease", true)
+    end
+end
+
 function ABO._installSkyridingRouteMouseScripts(route, overlay)
     if not (route and overlay) or route._gripRouteScriptsInstalled then
         return
@@ -1480,6 +1491,7 @@ function ABO._installSkyridingRouteMouseScripts(route, overlay)
         local manager = ABO
         local actionButton = route._gripActionButton or overlay._gripActionButton or overlay:GetParent()
         if mouseButton == "LeftButton" and manager and manager:IsDraggingSequence() then
+            suppressDragReleaseClick(route)
             manager:DropSequenceOnButton(actionButton)
             return
         end
@@ -1511,6 +1523,101 @@ function ABO._installSkyridingRouteMouseScripts(route, overlay)
     route._gripRouteScriptsInstalled = true
 end
 
+
+-- This is only the physical mouse route. GRIP remains the one owner of the
+-- compiled steps, counter, modifiers, reset and channel logic.
+local MOUSE_STEP = "_aboMousePrepareStep"
+local MOUSE_PRE = [=[
+    local key = self:GetAttribute("aboMouseRoute")
+    if button == "LeftButton" then
+        local dropRelease = self:GetAttribute("aboMouseDropRelease")
+        if dropRelease then
+            self:SetAttribute("aboMouseDropRelease", nil)
+            -- If no OnClick followed the drop, a fresh press clears the mark
+            -- instead of swallowing the next genuine click.
+            if not down then return false end
+        end
+    end
+    if not key then
+        if not down then return false end
+        return
+    end
+    if down or button ~= "LeftButton" then return false end
+    self:SetAttribute("type1", nil)
+    self:SetAttribute("macro1", nil)
+    self:SetAttribute("macrotext1", nil)
+    local target = self:GetFrameRef(key)
+    -- GRIP clears type immediately when retiring a button, while our overlay
+    -- may not yet have refreshed. Do not prepare or advance retired buttons.
+    if not target or target:GetAttribute("type") ~= "macro" then return false end
+    target:RunAttribute("_aboMousePrepareStep", button, down)
+    if target:GetAttribute("type") ~= "macro" then return false end
+    local id = target:GetAttribute("macro")
+    local text = target:GetAttribute("macrotext")
+    if not id and (not text or text == "") then return false end
+    self:SetAttribute("macro1", id)
+    self:SetAttribute("macrotext1", text)
+    self:SetAttribute("useOnKeyDown", false)
+    self:SetAttribute("type1", "macro")
+    return nil, "clear"
+]=]
+local MOUSE_POST = [=[
+    self:SetAttribute("type1", nil)
+    self:SetAttribute("macro1", nil)
+    self:SetAttribute("macrotext1", nil)
+    self:SetAttribute("useOnKeyDown", nil)
+]=]
+
+function ABO._prepareRetailMouseStep(route, key, target)
+    local _, _, _, interface = GetBuildInfo()
+    local metadata = C_AddOns and C_AddOns.GetAddOnMetadata
+    local version = metadata and metadata("GRIP-EMS", "Version")
+    if not (interface and interface >= 120007 and interface < 130000
+        and (version == "v2.4.25" or version == "2.4.25")
+        and route and target and route.WrapScript and route.SetFrameRef and target.SetAttribute) then
+        return false
+    end
+    local body = target._emsClickBody
+    local record = ABO._skyridingClickBodyRecords and ABO._skyridingClickBodyRecords[target]
+    if record and target._aboSkyridingBodyPatched then
+        body = record.lastPatchedBody or body
+    end
+    if not body and target.seqName then
+        local ems = ABO:GetEMS()
+        local entry = ems and ems.Engine and ems.Engine.sequences and ems.Engine.sequences[target.seqName]
+        body = entry and entry.button and entry.button._emsClickBody
+    end
+    if type(body) ~= "string" or body == "" then return false end
+    if not route._aboMouseWrapped then
+        local ok = pcall(route.WrapScript, route, route, "OnClick", MOUSE_PRE, MOUSE_POST)
+        if not ok then return false end
+        route:RegisterForClicks("AnyDown", "LeftButtonUp")
+        route._aboMouseWrapped = true
+    end
+    local step = "local button, down = ...\n" .. body
+    if target._aboMouseBody ~= step then
+        target:SetAttribute(MOUSE_STEP, step)
+        target._aboMouseBody = step
+    end
+    route:SetFrameRef(key, target)
+    return true
+end
+
+function ABO._armMouseRoute(route, target)
+    route:SetAttribute("type", nil)
+    route:SetAttribute("type1", nil)
+    route:SetAttribute("clickbutton", nil)
+    route:SetAttribute("clickbutton1", nil)
+    route:SetAttribute("aboMouseRoute", nil)
+    if ABO._prepareRetailMouseStep(route, "aboMouseDefault", target) then
+        route:SetAttribute("aboMouseRoute", "aboMouseDefault")
+    else
+        route:SetAttribute("type1", "click")
+        route:SetAttribute("clickbutton", target)
+        route:SetAttribute("clickbutton1", target)
+    end
+end
+
 function ABO._prepareSkyridingOverlayRouteButton(overlay, contextKey, target)
     if not (overlay and (contextKey == "normal" or contextKey == "skyriding")) then
         return nil
@@ -1526,7 +1633,7 @@ function ABO._prepareSkyridingOverlayRouteButton(overlay, contextKey, target)
             .. ABO._safeGlobalSuffix(overlayName or ABO._getButtonName(actionButton) or tostring(contextKey))
             .. (contextKey == "skyriding" and "_Skyriding" or "_Normal")
         route = _G[routeName]
-            or CreateFrame("Button", routeName, overlay, "SecureActionButtonTemplate")
+            or CreateFrame("Button", routeName, overlay, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
         overlay._gripSkyridingRouteButtons[contextKey] = route
     end
 
@@ -1549,7 +1656,7 @@ function ABO._prepareSkyridingOverlayRouteButton(overlay, contextKey, target)
         local overlayLevel = overlay.GetFrameLevel and overlay:GetFrameLevel() or 1
         route:SetFrameLevel((overlayLevel or 1) + 1)
     end
-    route:RegisterForClicks("AnyDown")
+    if not route._aboMouseWrapped then route:RegisterForClicks("AnyDown") end
     route:EnableMouse(true)
     route._gripActionButton = actionButton
     route._gripVisualOverlay = overlay
@@ -1565,6 +1672,7 @@ function ABO._prepareSkyridingOverlayRouteButton(overlay, contextKey, target)
     route:SetAttribute("type1", nil)
     route:SetAttribute("clickbutton", nil)
     route:SetAttribute("clickbutton1", nil)
+    route:SetAttribute("aboMouseRoute", nil)
     route._gripClickTarget = nil
     route:Hide()
 
@@ -1575,9 +1683,7 @@ function ABO._prepareSkyridingOverlayRouteButton(overlay, contextKey, target)
     -- This assignment intentionally happens only from ordinary out-of-combat
     -- Lua, so SecureTemplates receives the real GRIP-EMS Button object rather
     -- than a restricted GetFrameRef proxy when the route is clicked.
-    route:SetAttribute("type1", "click")
-    route:SetAttribute("clickbutton", target)
-    route:SetAttribute("clickbutton1", target)
+    ABO._armMouseRoute(route, target)
     route._gripClickTarget = target
     return route
 end
@@ -1589,6 +1695,7 @@ function ABO._resetSkyridingOverlayRouteButtons()
             route:SetAttribute("type1", nil)
             route:SetAttribute("clickbutton", nil)
             route:SetAttribute("clickbutton1", nil)
+            route:SetAttribute("aboMouseRoute", nil)
             route._gripClickTarget = nil
             route:Hide()
         end
@@ -1655,7 +1762,7 @@ function ABO:GetOverlay(btn)
     end
     local overlayName = "GRIPEMS_ABO_Overlay_" .. ABO._safeGlobalSuffix(btnName)
     overlay = _G[overlayName]
-        or CreateFrame("Button", overlayName, btn, "SecureActionButtonTemplate")
+        or CreateFrame("Button", overlayName, btn, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
     overlay:SetParent(btn)
     overlay:SetAllPoints(btn)
     overlay:SetFrameLevel((btn:GetFrameLevel() or 1) + 30)
@@ -1720,6 +1827,7 @@ function ABO:GetOverlay(btn)
         overlay:SetScript("OnMouseUp", function(frame, mouseButton)
             local manager = ABO
             if mouseButton == "LeftButton" and manager and manager:IsDraggingSequence() then
+                suppressDragReleaseClick(frame)
                 manager:DropSequenceOnButton(frame._gripActionButton or frame:GetParent())
                 return
             end
@@ -1751,6 +1859,249 @@ function ABO:GetOverlay(btn)
     return overlay
 end
 
+-- Capture only right-clicks while editing. Native left clicks pass through the
+-- layer unchanged, preserving each action button's configured click timing.
+function ABO:RefreshPickerClickLayers()
+    local sv = ABO._ensureSV()
+    if not sv then
+        return
+    end
+    local inCombat = InCombatLockdown and InCombatLockdown()
+    if ABO:IsRestricted() then
+        if inCombat then
+            self._pickerCombatRefreshPending = true
+            return -- Secure combat state hides the layers without insecure edits.
+        end
+        self._pickerCombatRefreshPending = nil
+        for _, layer in pairs(self._pickerClickLayers or {}) do
+            pcall(layer.SetAttribute, layer, "pickerEnabled", false)
+            layer:Hide()
+        end
+        return
+    end
+    if not inCombat then
+        -- Refresh() reaches this method before the shared PLAYER_REGEN_ENABLED
+        -- frame; clear the pending bit so that event does not repeat the scan.
+        self._pickerCombatRefreshPending = nil
+    end
+    self._pickerClickLayers = self._pickerClickLayers or {}
+    if not self._pickerCursorEventFrame then
+        local events = CreateFrame("Frame", "GRIPEMS_ABO_PickerCursorEvents", UIParent)
+        events:RegisterEvent("CURSOR_CHANGED")
+        events:RegisterEvent("PLAYER_REGEN_DISABLED")
+        events:RegisterEvent("PLAYER_REGEN_ENABLED")
+        events:SetScript("OnEvent", function(_, event)
+            if not (ABO and ABO.RefreshPickerClickLayers) then
+                return
+            end
+            if event == "PLAYER_REGEN_DISABLED" then
+                ABO._pickerCombatRefreshPending = true
+            elseif event == "PLAYER_REGEN_ENABLED" then
+                -- A preceding full combat-deferred Refresh already refreshes
+                -- these layers. Otherwise this shared event handles cases such
+                -- as disabling the plugin in combat, where that Refresh is skipped.
+                if ABO._pickerCombatRefreshPending then
+                    ABO._pickerCombatRefreshPending = nil
+                    ABO:RefreshPickerClickLayers()
+                end
+            elseif ABO.pluginEnabled ~= false then
+                ABO:RefreshPickerClickLayers()
+            end
+        end)
+        self._pickerCursorEventFrame = events
+    end
+    local editing = self.pluginEnabled ~= false and sv.editMode ~= false
+    local pickerActive = editing and sv.enabled ~= false and sv.pickerOnRightClick and true or false
+    local dragging = editing and sv.dragDropAssignment and self:IsDraggingSequence() and true or false
+    local cursorOK, cursorType = true, nil
+    if GetCursorInfo then
+        cursorOK, cursorType = pcall(GetCursorInfo)
+    end
+    -- Ordinary spell/item drags must reach the native button's own receiver.
+    local nativeDrag = not dragging and (not cursorOK or cursorType ~= nil)
+    local enabled = (pickerActive and not nativeDrag) or dragging
+    local contextSuspended = self.IsActionBarSuspended and self:IsActionBarSuspended() or false
+    local active = {}
+    for _, info in ipairs(self:GetActionButtons()) do
+        local btn = info.frame
+        local name = info.name or ABO._getButtonName(btn)
+        if btn and name then
+            active[name] = true
+            local layer = self._pickerClickLayers[name]
+            if not layer then
+                local layerName = "GRIPEMS_ABO_PickerClick_" .. ABO._safeGlobalSuffix(name)
+                layer = _G[layerName] or CreateFrame("Frame", layerName, UIParent, "SecureHandlerStateTemplate")
+                layer:SetAllPoints(btn)
+                layer:SetFrameStrata(btn.GetFrameStrata and btn:GetFrameStrata() or "MEDIUM")
+                layer:SetFrameLevel((btn:GetFrameLevel() or 1) + 60)
+                local mouseEnabledOK = pcall(layer.EnableMouse, layer, true)
+                local mouseClickOK = true
+                if layer.SetMouseClickEnabled then
+                    mouseClickOK = pcall(layer.SetMouseClickEnabled, layer, true)
+                end
+                layer._gripPickerClickReady = mouseEnabledOK and mouseClickOK
+                local mouseMotionOK = true
+                if layer.SetMouseMotionEnabled then
+                    mouseMotionOK = pcall(layer.SetMouseMotionEnabled, layer, true)
+                end
+                layer._gripPickerMotionReady = false
+                if layer.SetPropagateMouseMotion then
+                    layer._gripPickerMotionReady = mouseMotionOK
+                        and pcall(layer.SetPropagateMouseMotion, layer, true) or false
+                end
+                local stateSet = pcall(layer.SetAttribute, layer, "_onstate-aboPicker", [[
+                    local actionButton = self:GetFrameRef("actionButton")
+                    if newstate == "restricted" or not self:GetAttribute("pickerEnabled")
+                        or not actionButton or not actionButton:IsVisible() then
+                        self:Hide()
+                    else
+                        self:Show()
+                    end
+                ]])
+                local stateDriverOK = type(RegisterStateDriver) == "function"
+                    and pcall(RegisterStateDriver, layer, "aboPicker",
+                        "[combat][vehicleui][possessbar][petbattle] restricted; "
+                            .. "[bonusbar:5,mounted] normal; [bonusbar:5,form:3] normal; "
+                            .. "[overridebar] restricted; normal")
+                layer._gripPickerStateDriverReady = stateSet and stateDriverOK and true or false
+                layer:SetScript("OnMouseUp", function(frame, mouseButton)
+                    local manager = ABO
+                    local target = frame._gripActionButton
+                    if not (manager and target) then
+                        return
+                    end
+                    local settings = manager._ensureSV()
+                    if mouseButton == "RightButton" and settings and settings.pickerOnRightClick and manager:IsEditModeEnabled() then
+                        manager:OpenPickerForButton(target)
+                    elseif mouseButton == "LeftButton" and manager:IsDraggingSequence() then
+                        manager:DropSequenceOnButton(target)
+                    end
+                end)
+                layer:SetScript("OnEnter", function(frame)
+                    local manager = ABO
+                    if manager and manager:IsDraggingSequence() then
+                        manager:ShowDropTooltip(frame._gripActionButton)
+                    end
+                end)
+                layer:SetScript("OnLeave", function(frame)
+                    if ABO._setDropHighlight then
+                        ABO._setDropHighlight(frame._gripActionButton, false)
+                    end
+                    if GameTooltip and ABO:IsDraggingSequence() then
+                        GameTooltip:Hide()
+                    end
+                end)
+                layer:SetScript("OnReceiveDrag", function(frame)
+                    local manager = ABO
+                    if manager and manager:IsDraggingSequence() then
+                        manager:DropSequenceOnButton(frame._gripActionButton)
+                    end
+                end)
+                layer._gripActionButton = btn
+                layer._gripLayerHooked = true
+                if layer.SetFrameRef then
+                    layer._gripPickerFrameRefReady = pcall(layer.SetFrameRef, layer, "actionButton", btn)
+                else
+                    layer._gripPickerFrameRefReady = false
+                end
+                self._pickerClickLayers[name] = layer
+            else
+                layer:SetAllPoints(btn)
+                layer:SetFrameStrata(btn.GetFrameStrata and btn:GetFrameStrata() or "MEDIUM")
+                layer:SetFrameLevel((btn:GetFrameLevel() or 1) + 60)
+                layer._gripActionButton = btn
+                if layer.SetFrameRef then
+                    layer._gripPickerFrameRefReady = pcall(layer.SetFrameRef, layer, "actionButton", btn)
+                else
+                    layer._gripPickerFrameRefReady = false
+                end
+            end
+            self._pickerVisibilityHooks = self._pickerVisibilityHooks or {}
+            if not self._pickerVisibilityHooks[name] and btn.HookScript then
+                local function refreshVisibility()
+                    if InCombatLockdown and InCombatLockdown() then
+                        return
+                    end
+                    if ABO._pickerVisibilityRefreshQueued then
+                        return
+                    end
+                    ABO._pickerVisibilityRefreshQueued = true
+                    local function runVisibilityRefresh()
+                        ABO._pickerVisibilityRefreshQueued = nil
+                        if not (InCombatLockdown and InCombatLockdown())
+                            and ABO and ABO.RefreshPickerClickLayers then
+                            ABO:RefreshPickerClickLayers()
+                        end
+                    end
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0, runVisibilityRefresh)
+                    else
+                        runVisibilityRefresh()
+                    end
+                end
+                btn:HookScript("OnHide", refreshVisibility)
+                btn:HookScript("OnShow", refreshVisibility)
+                self._pickerVisibilityHooks[name] = true
+            end
+
+            local passThroughOK = false
+            if layer.SetPassThroughButtons and layer._gripPickerClickReady
+                and layer._gripPickerStateDriverReady and layer._gripPickerFrameRefReady
+                and layer._gripPickerMotionReady then
+                local passButtons = {}
+                if not dragging then
+                    passButtons[#passButtons + 1] = "LeftButton"
+                end
+                if not pickerActive and not dragging then
+                    passButtons[#passButtons + 1] = "RightButton"
+                end
+                passButtons[#passButtons + 1] = "MiddleButton"
+                passButtons[#passButtons + 1] = "Button4"
+                passButtons[#passButtons + 1] = "Button5"
+                local ok = pcall(layer.SetPassThroughButtons, layer, unpackValues(passButtons))
+                passThroughOK = ok
+            end
+            local buttonVisible = not btn.IsVisible or btn:IsVisible()
+            local layerEnabled = enabled and passThroughOK and not contextSuspended
+            local pickerAttrOK = pcall(layer.SetAttribute, layer,
+                "pickerEnabled", layerEnabled)
+            local showLayer = layerEnabled and pickerAttrOK and buttonVisible
+            if showLayer then
+                layer:Show()
+            else
+                layer:Hide()
+                if pickerActive and not dragging and buttonVisible and not contextSuspended
+                    and not (passThroughOK and pickerAttrOK) and not self._pickerPassThroughWarning then
+                    self._pickerPassThroughWarning = true
+                    ABO:PrintMessage("Right-click assignment is unavailable on one or more action bars because this client cannot safely pass click and hover input through.")
+                end
+            end
+        end
+    end
+    for name, layer in pairs(self._pickerClickLayers) do
+        if not active[name] then
+            pcall(layer.SetAttribute, layer, "pickerEnabled", false)
+            layer:Hide()
+        end
+    end
+    if not self._pickerDisableHooked and hooksecurefunc and type(self.OnPluginDisable) == "function" then
+        hooksecurefunc(self, "OnPluginDisable", function()
+            if ABO and ABO:IsRestricted() then
+                -- The secure combat state already hides every layer. The
+                -- shared event frame refreshes the registry after combat.
+            elseif ABO and ABO.RefreshPickerClickLayers then
+                ABO:RefreshPickerClickLayers()
+            end
+        end)
+        self._pickerDisableHooked = true
+    end
+end
+
+function ABO:SetPickerClickLayersDragging()
+    if ABO:IsRestricted() then return end
+    self:RefreshPickerClickLayers()
+end
+
 function ABO:HideOverlay(btnOrName)
     local btnName = type(btnOrName) == "string" and btnOrName or ABO._getButtonName(btnOrName)
     local overlay = btnName and self._overlays[btnName]
@@ -1761,6 +2112,7 @@ function ABO:HideOverlay(btnOrName)
         overlay:SetAttribute("type1", nil)
         overlay:SetAttribute("clickbutton", nil)
         overlay:SetAttribute("clickbutton1", nil)
+        overlay:SetAttribute("aboMouseRoute", nil)
         overlay:EnableMouse(true)
         if overlay._gripIcon then
             overlay._gripIcon:Hide()
@@ -1828,12 +2180,7 @@ function ABO:UpdateOverlay(btn, assignment)
         return
     end
     overlay:SetAttribute("type", nil)
-    -- Skyriding uses the same proven direct secure click delegation as normal
-    -- and Druid-form overrides. Avoid macro /click chaining, which can advance a
-    -- GRIP sequence while WoW blocks the resulting spell action.
-    overlay:SetAttribute("type1", "click")
-    overlay:SetAttribute("clickbutton", target)
-    overlay:SetAttribute("clickbutton1", target)
+    ABO._armMouseRoute(overlay, target)
     overlay:EnableMouse(true)
     ABO._ensureOverlayVisibilityDriver(overlay)
     overlay._gripSeqName = assignment.seqName

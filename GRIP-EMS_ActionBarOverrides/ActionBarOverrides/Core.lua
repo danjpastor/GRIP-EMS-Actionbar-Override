@@ -29,7 +29,6 @@ ABO.DEFAULTS = {
     includeVariants = true,
     respectExplicitKeybinds = true,
     pickerOnRightClick = true,
-    onlyEmptySlots = true,
     profileMode = "loadout",
     iconMode = "current",
     showCooldown = true,
@@ -232,8 +231,16 @@ function ABO:EnsureFormCombatDriver()
             if overlay then
                 local assigned = activeState ~= "inactive"
                     and self:GetAttribute("formoverlayassigned_"..activeState.."_"..i) == "1"
-                local target = assigned and self:GetFrameRef("formoverlaytarget_"..activeState.."_"..i) or nil
-                if target then
+                local mouseKey = assigned and self:GetAttribute("formoverlaymouse_"..activeState.."_"..i) or nil
+                local target = assigned and not mouseKey and self:GetFrameRef("formoverlaytarget_"..activeState.."_"..i) or nil
+                overlay:SetAttribute("aboMouseRoute", mouseKey)
+                if mouseKey then
+                    overlay:SetAttribute("type", nil)
+                    overlay:SetAttribute("type1", nil)
+                    overlay:SetAttribute("clickbutton", nil)
+                    overlay:SetAttribute("clickbutton1", nil)
+                    overlay:Show()
+                elseif target then
                     overlay:SetAttribute("type", nil)
                     overlay:SetAttribute("type1", "click")
                     overlay:SetAttribute("clickbutton", target)
@@ -381,6 +388,7 @@ function ABO:EnsureSkyridingContextDriver()
                 overlay:SetAttribute("type1", nil)
                 overlay:SetAttribute("clickbutton", nil)
                 overlay:SetAttribute("clickbutton1", nil)
+                overlay:SetAttribute("aboMouseRoute", nil)
 
                 local suffix = state == "active" and "active" or "normal"
                 local assigned = self:GetAttribute("skyoverlayassigned_"..suffix.."_"..i) == "1"

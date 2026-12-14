@@ -642,6 +642,37 @@ function ABO:GetActiveOverrideKeyDisplay(seqName)
     return nil
 end
 
+function ABO:PatchKeybindClearButton()
+    if not self.pluginEnabled then
+        return false
+    end
+    local ems = EMS()
+    local KT = ems and ems.KeybindTab
+    local KM = ems and ems.KeybindManager
+    local seqName = KT and KT.currentSeqName
+    if not (KT and KT.clearBtn and KM and seqName and seqName ~= "" and self._origGetKeybind) then
+        return false
+    end
+
+    local ok, nativeKey = pcall(self._origGetKeybind, KM, seqName)
+    if not ok or nativeKey or not self:GetSequenceOverrideKey(seqName) or self:IsRestricted() then
+        return false
+    end
+
+    -- GRIP-EMS 2.4.22's multi-key list correctly disables Clear when its native
+    -- key array is empty. Re-enable the existing Clear button only for an ABO
+    -- assignment; its unchanged callback reaches our KeybindManager bridge.
+    local C = Colors()
+    KT.clearBtn:Enable()
+    if KT.clearBtn.label and C and C.textPrimary and C.textPrimary.GetRGBA then
+        KT.clearBtn.label:SetTextColor(C.textPrimary:GetRGBA())
+    end
+    if KT.clearBtn.SetBackdropColor and C and C.bgButton and C.bgButton.GetRGBA then
+        KT.clearBtn:SetBackdropColor(C.bgButton:GetRGBA())
+    end
+    return true
+end
+
 function ABO:PatchKeybindCurrentDisplay()
     if not self.pluginEnabled then
         return
@@ -1035,7 +1066,9 @@ function ABO:ReflowKeybindTabLayout()
     end
 
     local lowerAnchor = anchor
-    if KT.loadoutHint and KT.loadoutHint.ClearAllPoints then
+    local nativeLoadoutHintLayout = type(KT._AnchorVehicleSection) == "function"
+        or type(KT._AnchorCopyRow) == "function"
+    if KT.loadoutHint and KT.loadoutHint.ClearAllPoints and not nativeLoadoutHintLayout then
         -- This is the "Per-talent-loadout keybinds: coming soon" text.
         -- It is top-anchored near the spec rows in GRIP-EMS core, so without
         -- moving it, the injected Form Keybinds content can cover it.
@@ -1304,6 +1337,7 @@ function ABO:RefreshKeybindTabIntegration()
 
     self:RefreshFormKeybindSection()
     self:PatchKeybindCurrentDisplay()
+    self:PatchKeybindClearButton()
     self:PatchKeybindSpecOverview()
 end
 

@@ -36,53 +36,118 @@ function ABO._getCurrentSpecID()
     local LM = ems and ems.LoadoutManager
     if LM and LM.GetCurrentSpecID then
         local ok, specID = pcall(LM.GetCurrentSpecID, LM)
-        if ok and specID then
-            return tonumber(specID)
+        specID = ok and tonumber(specID) or nil
+        if specID and specID > 0 then
+            return specID
         end
     end
     if PlayerUtil and PlayerUtil.GetCurrentSpecID then
         local ok, specID = pcall(PlayerUtil.GetCurrentSpecID)
-        if ok and specID then
-            return tonumber(specID)
+        specID = ok and tonumber(specID) or nil
+        if specID and specID > 0 then
+            return specID
+        end
+    end
+    if C_SpecializationInfo and C_SpecializationInfo.GetSpecialization then
+        local ok, index = pcall(C_SpecializationInfo.GetSpecialization)
+        if ok and index and C_SpecializationInfo.GetSpecializationInfo then
+            local infoOK, specID = pcall(C_SpecializationInfo.GetSpecializationInfo, index)
+            specID = infoOK and tonumber(specID) or nil
+            if specID and specID > 0 then
+                return specID
+            end
         end
     end
     if GetSpecialization and GetSpecializationInfo then
-        local idx = GetSpecialization()
-        if idx then
-            local specID = GetSpecializationInfo(idx)
-            return tonumber(specID)
+        local ok, index = pcall(GetSpecialization)
+        if ok and index then
+            local infoOK, specID = pcall(GetSpecializationInfo, index)
+            specID = infoOK and tonumber(specID) or nil
+            if specID and specID > 0 then
+                return specID
+            end
         end
     end
     return nil
 end
 
-function ABO._getCurrentLoadoutID()
-    -- Prefer Blizzard's currently active config. The GRIP-EMS loadout manager and
-    -- GetLastSelectedSavedConfigID can be a frame behind during specialization
-    -- swaps, which caused overrides to save/restore under the previous profile.
-    if C_ClassTalents and C_ClassTalents.GetActiveConfigID then
-        local ok, configID = pcall(C_ClassTalents.GetActiveConfigID)
-        if ok and configID then
-            return tonumber(configID)
+function ABO:SupportsSpecializationProfiles()
+    local specID = tonumber(self._getCurrentSpecID())
+    return specID ~= nil and specID > 0
+end
+
+function ABO:SupportsLoadoutProfiles()
+    if not self:SupportsSpecializationProfiles() then
+        return false
+    end
+    local loadoutID = tonumber(self._getCurrentLoadoutID())
+    return loadoutID ~= nil and loadoutID > 0
+end
+
+function ABO:GetProfileModeValues()
+    local values = { global = "Global - same on this character" }
+    if self:SupportsSpecializationProfiles() then
+        values.spec = "Per specialization"
+        if self:SupportsLoadoutProfiles() then
+            values.loadout = "Per saved talent loadout"
+        end
+    end
+    return values
+end
+
+local function IsSavedLoadoutForSpec(specID, configID)
+    specID = tonumber(specID)
+    configID = tonumber(configID)
+    if not specID or not configID then
+        return false
+    end
+
+    if C_ClassTalents and C_ClassTalents.GetConfigIDsBySpecID then
+        local ok, configIDs = pcall(C_ClassTalents.GetConfigIDsBySpecID, specID)
+        if ok and type(configIDs) == "table" then
+            for _, savedConfigID in pairs(configIDs) do
+                if tonumber(savedConfigID) == configID then
+                    return true
+                end
+            end
+            return false
         end
     end
 
+    -- Older/compatibility clients may not expose the list API. In that case the
+    -- caller's saved-loadout API is still a stronger identity than the active
+    -- working config, which is shared by all loadouts in a specialization.
+    return true
+end
+
+function ABO._getCurrentLoadoutID()
     local specID = ABO._getCurrentSpecID()
+
+    -- GetActiveConfigID is the specialization's mutable working config, not the
+    -- ID of the selected saved loadout. It therefore remains constant when the
+    -- player switches loadouts inside the same spec and must never key ABO's
+    -- per-loadout profiles.
     if specID and C_ClassTalents and C_ClassTalents.GetLastSelectedSavedConfigID then
         local ok, configID = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
-        if ok and configID then
-            return tonumber(configID)
+        configID = ok and tonumber(configID) or nil
+        if configID and IsSavedLoadoutForSpec(specID, configID) then
+            return configID
         end
     end
 
+    -- GRIP-EMS exposes the selected saved loadout directly. Keep this as the
+    -- compatibility fallback for clients where Blizzard's selector is not ready
+    -- yet during the loadout transition burst.
     local ems = ABO:GetEMS()
     local LM = ems and ems.LoadoutManager
-    if LM and LM.GetCurrentSavedLoadoutConfigID then
+    if specID and LM and LM.GetCurrentSavedLoadoutConfigID then
         local ok, configID = pcall(LM.GetCurrentSavedLoadoutConfigID, LM)
-        if ok and configID then
-            return tonumber(configID)
+        configID = ok and tonumber(configID) or nil
+        if configID and (not specID or IsSavedLoadoutForSpec(specID, configID)) then
+            return configID
         end
     end
+
     return nil
 end
 
@@ -521,12 +586,17 @@ end
 
 function ABO:GetProfileMode()
     local sv = ABO._ensureSV()
-    return sv and sv.profileMode or "global"
+    local mode = sv and sv.profileMode or "global"
+    if mode == "loadout" and not self:SupportsLoadoutProfiles() then
+        return self:SupportsSpecializationProfiles() and "spec" or "global"
+    elseif mode == "spec" and not self:SupportsSpecializationProfiles() then
+        return "global"
+    end
+    return mode
 end
 
 function ABO:GetActiveProfileKey()
-    local sv = ABO._ensureSV()
-    return ABO._getProfileKeyForMode(sv and sv.profileMode or "global")
+    return ABO._getProfileKeyForMode(self:GetProfileMode())
 end
 
 function ABO:GetActiveProfileLabel()

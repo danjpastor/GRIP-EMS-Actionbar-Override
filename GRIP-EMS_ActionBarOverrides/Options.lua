@@ -26,7 +26,7 @@ local function OptionsTable()
                 args = {
                     intro = {
                         type = "description",
-                        name = "Assign sequences to empty normal/form slots or directly to visible skyriding slots. Enable Edit mode while changing assignments, then lock it when finished.",
+                        name = "Assign a sequence to an action slot to replace its current action. The action stays removed if you later clear the override. Skyriding assignments keep their existing secure routing. Enable Edit mode while changing assignments, then lock it when finished.",
                         order = 1,
                         fontSize = "medium",
                         width = "full",
@@ -43,7 +43,7 @@ local function OptionsTable()
                     picker = {
                         type = "toggle",
                         name = "Right-click slots to assign",
-                        desc = "Right-click an empty normal/form slot or a visible skyriding slot to assign a sequence while Edit mode is enabled.",
+                        desc = "Right-click a normal/form slot or visible skyriding slot to choose a sequence while Edit mode is enabled. The current normal/form action is removed only after you choose a sequence.",
                         order = 11,
                         get = function() local sv = ABO and ABO:GetSettings(); return sv and sv.pickerOnRightClick or false end,
                         set = function(_, v) if ABO then ABO:SetPickerEnabled(v); Notify() end end,
@@ -61,13 +61,9 @@ local function OptionsTable()
                     profileMode = {
                         type = "select",
                         name = "Profile mode",
-                        desc = "Choose whether assignments are shared, per specialization, or per saved talent loadout.",
+                        desc = "Choose whether assignments are shared, per specialization, or per saved talent loadout. Only options supported by this WoW client are shown.",
                         order = 20,
-                        values = {
-                            global = "Global - same on this character",
-                            spec = "Per specialization",
-                            loadout = "Per saved talent loadout",
-                        },
+                        values = function() return ABO and ABO:GetProfileModeValues() or { global = "Global - same on this character" } end,
                         get = function() return ABO and ABO:GetProfileMode() or "global" end,
                         set = function(_, v) if ABO then ABO:SetProfileMode(v); Notify() end end,
                         width = "double",
@@ -148,7 +144,7 @@ local function OptionsTable()
                     dragDropAssignment = {
                         type = "toggle",
                         name = "Drag-and-drop assignment",
-                        desc = "Drag a sequence row onto an empty action slot while Edit mode is enabled.",
+                        desc = "Drag a sequence row onto an action slot while Edit mode is enabled. Assigning replaces the current normal/form action.",
                         order = 50,
                         get = function() local sv = ABO and ABO:GetSettings(); return sv and sv.dragDropAssignment or false end,
                         set = function(_, v) if ABO then ABO:SetDragDropEnabled(v); Notify() end end,
@@ -289,7 +285,7 @@ local BASIC_PLUGIN_SETTINGS = {
         key = "actionBarOverrides.pickerOnRightClick",
         type = "toggle",
         name = "Right-click Assignment",
-        desc = "Right-click an empty action slot to assign a sequence while Edit Mode is enabled.",
+        desc = "Right-click an action slot to choose a sequence while Edit Mode is enabled.",
         getter = function() local sv = ABO and ABO:GetSettings(); return sv and sv.pickerOnRightClick or false end,
         setter = function(value) if ABO then ABO:SetPickerEnabled(value) end end,
     },
@@ -297,7 +293,7 @@ local BASIC_PLUGIN_SETTINGS = {
         key = "actionBarOverrides.dragDropAssignment",
         type = "toggle",
         name = "Drag-and-drop Assignment",
-        desc = "Drag a sequence row onto an empty action slot while Edit Mode is enabled.",
+        desc = "Drag a sequence row onto an action slot while Edit Mode is enabled.",
         getter = function() local sv = ABO and ABO:GetSettings(); return sv and sv.dragDropAssignment or false end,
         setter = function(value) if ABO then ABO:SetDragDropEnabled(value) end end,
     },
@@ -372,14 +368,14 @@ local BASIC_PLUGIN_LAYOUT = {
         localKey = "pickerOnRightClick",
         order = 30,
         name = "Right-click Assignment",
-        desc = "Right-click an empty action slot to assign a sequence while Edit Mode is enabled.",
+        desc = "Right-click an action slot to choose a sequence while Edit Mode is enabled.",
     },
     {
         key = "actionBarOverrides.dragDropAssignment",
         localKey = "dragDropAssignment",
         order = 40,
         name = "Drag-and-drop Assignment",
-        desc = "Drag a sequence row onto an empty action slot while Edit Mode is enabled.",
+        desc = "Drag a sequence row onto an action slot while Edit Mode is enabled.",
     },
     {
         key = "actionBarOverrides.showTooltips",

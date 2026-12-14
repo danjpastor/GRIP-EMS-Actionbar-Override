@@ -192,7 +192,7 @@ function ABO:InstallMacrotextGuards()
     local hookState = { active = true }
     self._macrotextHookState = hookState
     self._origBuildExecuteString = originalBuildExecuteString
-    self._buildExecuteStringWrapper = function(engineSelf, compiledSteps)
+    self._buildExecuteStringWrapper = function(engineSelf, compiledSteps, ...)
         local changedCount = 0
         if hookState.active and ABO.pluginEnabled and type(compiledSteps) == "table" then
             for _, step in ipairs(compiledSteps) do
@@ -213,7 +213,7 @@ function ABO:InstallMacrotextGuards()
                 NS:Debug(msg)
             end
         end
-        return originalBuildExecuteString(engineSelf, compiledSteps)
+        return originalBuildExecuteString(engineSelf, compiledSteps, ...)
     end
     engine.BuildExecuteString = self._buildExecuteStringWrapper
     self._macrotextGuardsInstalled = true

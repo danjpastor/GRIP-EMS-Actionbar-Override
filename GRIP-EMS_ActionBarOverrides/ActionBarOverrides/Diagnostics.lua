@@ -1,6 +1,25 @@
 local _, NS = ...
 local ABO = NS.ActionBarOverrides
 
+function ABO._registerEventIfSupported(frame, event)
+    if not (frame and frame.RegisterEvent) then
+        return false
+    end
+    local ok, registered = pcall(frame.RegisterEvent, frame, event)
+    return ok and registered ~= false
+end
+
+function ABO._registerUnitEventIfSupported(frame, event, unit)
+    if not (frame and frame.RegisterUnitEvent) then
+        return ABO._registerEventIfSupported(frame, event)
+    end
+    local ok, registered = pcall(frame.RegisterUnitEvent, frame, event, unit)
+    if ok and registered ~= false then
+        return true
+    end
+    return ABO._registerEventIfSupported(frame, event)
+end
+
 function ABO._detectActionBarProvider()
     if ABO._getActiveActionBarProviderLabel then
         return ABO._getActiveActionBarProviderLabel()
@@ -178,8 +197,8 @@ function ABO:PrintStatus()
     local stats = self._lastStats or {}
     ABO:PrintMessage("Actionbar Overrides: " .. (sv.enabled and "ON" or "OFF"))
     ABO:PrintMessage("  Right-click picker: " .. (sv.pickerOnRightClick and "ON" or "OFF"))
-    ABO:PrintMessage("  Normal/form assignments require empty slots: " .. (sv.onlyEmptySlots and "YES" or "NO") .. " (Skyriding slots are exempt)")
-    ABO:PrintMessage("  Profile mode: " .. tostring(sv.profileMode or "global") .. " (" .. self:GetActiveProfileLabel() .. ")")
+    ABO:PrintMessage("  Assigning to an occupied normal/form slot removes its native action; clearing the override leaves the slot empty.")
+    ABO:PrintMessage("  Profile mode: " .. tostring(self:GetProfileMode()) .. " (" .. self:GetActiveProfileLabel() .. ")")
     ABO:PrintMessage("  Active bar context: " .. tostring(self.GetActiveFormContextLabel and self:GetActiveFormContextLabel() or "Normal/Caster"))
     ABO:PrintMessage("  Icon mode: " .. tostring(sv.iconMode or "current") .. ", cooldown swipe: " .. (sv.showCooldown and "ON" or "OFF") .. ", GCD: " .. (sv.showGlobalCooldown and "ON" or "OFF"))
     ABO:PrintMessage("  Usability visuals: " .. (sv.showUsability and "ON" or "OFF") .. ", out-of-range tint: " .. (sv.showOutOfRangeTint and "ON" or "OFF"))
@@ -317,44 +336,50 @@ function ABO:Init()
     ABO._ensureSV()
 
     local frame = CreateFrame("Frame", "GRIPEMS_ABOEventFrame")
-    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    frame:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
-    frame:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
-    frame:RegisterEvent("SPELL_UPDATE_COOLDOWN")
-    frame:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
-    frame:RegisterEvent("SPELL_UPDATE_USABLE")
-    frame:RegisterEvent("SPELL_UPDATE_CHARGES")
-    if frame.RegisterUnitEvent then
-        frame:RegisterUnitEvent("LOSS_OF_CONTROL_ADDED", "player")
-        frame:RegisterUnitEvent("LOSS_OF_CONTROL_UPDATE", "player")
-    else
-        frame:RegisterEvent("LOSS_OF_CONTROL_ADDED")
-        frame:RegisterEvent("LOSS_OF_CONTROL_UPDATE")
+    local function register(event)
+        return ABO._registerEventIfSupported(frame, event)
     end
-    frame:RegisterEvent("PLAYER_TARGET_CHANGED")
-    frame:RegisterEvent("UNIT_POWER_UPDATE")
-    frame:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
-    frame:RegisterEvent("UPDATE_BINDINGS")
-    frame:RegisterEvent("PLAYER_REGEN_DISABLED")
-    frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-    frame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-    frame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
-    frame:RegisterEvent("TRAIT_CONFIG_UPDATED")
-    frame:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
-    frame:RegisterEvent("UPDATE_VEHICLE_ACTIONBAR")
-    frame:RegisterEvent("UPDATE_OVERRIDE_ACTIONBAR")
-    frame:RegisterEvent("ACTIONBAR_UPDATE_STATE")
-    frame:RegisterEvent("UPDATE_SHAPESHIFT_USABLE")
-    frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
-    frame:RegisterEvent("UPDATE_EXTRA_ACTIONBAR")
-    frame:RegisterEvent("UPDATE_POSSESS_BAR")
-    frame:RegisterEvent("PET_BATTLE_OPENING_DONE")
-    frame:RegisterEvent("PET_BATTLE_CLOSE")
+    register("PLAYER_ENTERING_WORLD")
+    register("PLAYER_MOUNT_DISPLAY_CHANGED")
+    register("ACTIONBAR_SLOT_CHANGED")
+    register("SPELL_UPDATE_COOLDOWN")
+    register("ACTIONBAR_UPDATE_COOLDOWN")
+    register("SPELL_UPDATE_USABLE")
+    register("SPELL_UPDATE_CHARGES")
+    ABO._registerUnitEventIfSupported(frame, "LOSS_OF_CONTROL_ADDED", "player")
+    ABO._registerUnitEventIfSupported(frame, "LOSS_OF_CONTROL_UPDATE", "player")
+    register("PLAYER_TARGET_CHANGED")
+    register("UNIT_POWER_UPDATE")
+    register("ACTIONBAR_PAGE_CHANGED")
+    register("UPDATE_BINDINGS")
+    register("PLAYER_REGEN_DISABLED")
+    register("PLAYER_REGEN_ENABLED")
+    register("PLAYER_SPECIALIZATION_CHANGED")
+    register("ACTIVE_TALENT_GROUP_CHANGED")
+    register("TRAIT_CONFIG_UPDATED")
+    -- Modern saved talent-loadout transitions have dedicated events. These are
+    -- the authoritative profile-switch notifications on current clients; generic
+    -- TRAIT_CONFIG_UPDATED can fire for edits to the same config and is not
+    -- sufficient to detect a selected saved-loadout change.
+    register("SELECTED_LOADOUT_CHANGED")
+    register("ACTIVE_COMBAT_CONFIG_CHANGED")
+    register("UPDATE_BONUS_ACTIONBAR")
+    register("UPDATE_VEHICLE_ACTIONBAR")
+    register("UPDATE_OVERRIDE_ACTIONBAR")
+    register("ACTIONBAR_UPDATE_STATE")
+    register("UPDATE_SHAPESHIFT_USABLE")
+    register("UPDATE_SHAPESHIFT_FORM")
+    register("UPDATE_EXTRA_ACTIONBAR")
+    register("UPDATE_POSSESS_BAR")
+    register("PET_BATTLE_OPENING_DONE")
+    register("PET_BATTLE_CLOSE")
 
     local profileContextEvents = {
         PLAYER_SPECIALIZATION_CHANGED = true,
         ACTIVE_TALENT_GROUP_CHANGED = true,
         TRAIT_CONFIG_UPDATED = true,
+        SELECTED_LOADOUT_CHANGED = true,
+        ACTIVE_COMBAT_CONFIG_CHANGED = true,
     }
 
     local actionBarTransitionEvents = {

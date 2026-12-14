@@ -213,10 +213,8 @@ function ABO._resolveAssignedOverride(btn, slot)
         return nil
     end
     local contextKey = assignment.contextKey or ABO._splitAssignmentStorageKey(storageKey)
-    local allowOccupied = contextKey == "skyriding"
-    if sv.onlyEmptySlots and not allowOccupied and not ABO._isActionSlotEmpty(slot) then
-        return nil
-    end
+    -- An explicit saved override remains authoritative even if external UI or
+    -- another addon later changes the native slot contents.
     if not ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx) then
         return nil
     end

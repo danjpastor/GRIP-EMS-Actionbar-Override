@@ -1,5 +1,100 @@
 # Changelog
 
+## 1.0.86 - Retail click edge cases
+
+- Ignore retired GRIP sequence buttons during the action bar refresh delay.
+- Prevent the mouse release used to drop a GRIP sequence from casting or advancing it. The next ordinary click still works.
+
+## 1.0.85 - Retail mouse click
+
+- Execute the current GRIP step on the physical Retail left-click, without delegating a second click. The mouse and keyboard continue sharing the GRIP sequence state.
+- The direct mouse path is scoped to audited GRIP-EMS 2.4.25 on Retail; other clients retain their existing route.
+
+## 1.0.84 - WoW Forever Sequence Drops
+
+- Allow sequence drops when the client cannot set up the right-click picker's mouse input layer.
+- Resolve the action button under the mouse at release, with support for occupied slots and the existing edit and combat restrictions.
+- Review the addon against GRIP-EMS v2.4.23, including its public API and secure sequence button compatibility.
+
+## 1.0.83 - Combat-End Picker Refresh Cost
+
+- Replaced per-button combat-end listeners with one shared picker refresh, avoiding repeated full action-bar scans after every fight even when no override slots are assigned.
+- Coalesced action-button visibility changes so showing or hiding a group of buttons does not rescan the full bar once per button.
+- Kept immediate sequence-drop preflight, native spell/item dragging, hover forwarding, right-click assignment, and secure combat visibility behavior.
+- Offline event-dispatch and assignment regressions pass; the reported in-game pause and full freeze still require confirmation on the affected clients. GRIP-EMS core and character data are unchanged.
+
+## 1.0.82 - Hover and Sequence Drop Recovery
+
+- Restored action-button hover and tooltips beneath the right-click assignment layer.
+- Restored sequence drops when the mouse focus is the assignment layer instead of the native action button.
+- Ordinary spell/item cursor drags bypass the assignment layer so the native action button receives them normally.
+- Retained occupied-slot replacement, right-click assignment, and edit/combat restrictions.
+
+## 1.0.81 - Sequence List Layout and Occupied Action Slots
+
+- Moved the drag-and-drop hint below both sequence-list filter checkboxes and reserved its wrapped height above the sequence rows. The hint reflows when the sidebar is resized or reopened.
+- Drag-and-drop and right-click sequence assignment now accept occupied normal/form action slots. Selecting a valid sequence removes the slot's current action and applies the override; merely opening or canceling the picker leaves the action intact.
+- Retired the old empty-slots-only restriction so existing saved settings do not block occupied-slot assignment.
+- Right-click assignment captures the picker click before the native action can execute, while ordinary clicks and tooltips continue to use the action button underneath. Picker input follows bar visibility, supported contexts, and edit/plugin settings.
+- If removing the current action fails, the previous assignment and its original storage key are restored and the held action is returned to the slot when possible.
+- Assignment changes remain blocked during combat, restricted bar contexts, or locked edit mode.
+
+## 1.0.80 - WoW Forever and GRIP-EMS 2.4.22 Compatibility
+
+- Added WoW Forever's Interface 16001 and Retail 12.1.5 Interface 120105 to the add-on TOC.
+- Wrapped optional client event registration so missing specialization, talent-loadout, loss-of-control, or action-bar events do not stop the rest of ActionBar Overrides from initializing.
+- Profile mode choices now follow the APIs available on the current client. On WoW Forever, which does not expose specialization/loadout identity, assignments resolve to Global while any saved profile preference and profile data remain intact for clients that support them.
+- Reviewed the v2.4.22/API v5 release: the plugin/API v3 handshake, sequence-list and step-event cursor fields, SecureActionButton click-body structure, and sequence-list row initializer used by ActionBar Overrides remain compatible.
+- Confirmed GRIP's v2.4.22 multi-keybind addition retains `GetKeybind()` as the first key, preserves `ClearKeybind(seqName)`, and provides `GetAllKeybinds()`; ActionBar Overrides already uses that resolved full map for explicit-key conflict detection.
+- Kept GRIP's v2.4.22 per-key list/remove controls and native loadout/spec layout intact; the legacy Clear button now remains usable for an ABO-only assignment when GRIP has no native key to list.
+- No SavedVariables migration is required.
+
+## 1.0.79 - GRIP-EMS 2.4.0 Source Audit
+
+- Completed a private-source compatibility audit against the actual GRIP-EMS v2.4.0 release archive.
+- Confirmed Plugin/Public API v4 remains additive and the API v3 contract used by ActionBar Overrides is still present.
+- Confirmed `/gems keys` builds its sequence inventory directly from GRIP-EMS SavedVariables and the resolved per-loadout keybind matrix; it does not use `KeybindManager:GetKeybind()` for sequence discovery.
+- Restored the proven 1.0.77 `GetKeybind()` / `ClearKeybind()` compatibility bridge on GRIP-EMS 2.4.0. The API-v4 special case introduced in 1.0.78 was unnecessary and could hide ABO-only assignments from existing GRIP UI/HUD reads.
+- Confirmed GRIP-EMS 2.4.0 per-loadout keybind resolution uses `GetLastSelectedSavedConfigID()` and `GetAllKeybinds()`; ABO's explicit-key conflict policy consumes the resolved matrix correctly.
+- Confirmed Hold While Channeling / release-at-max runs inside the same live secure click body ABO delegates to. The skyriding patch still changes only GRIP's two skyriding branches and leaves the new channel-hold block intact.
+- Retained the 1.0.78 vararg-transparent `Engine.BuildExecuteString` wrapper so compiler arguments are forwarded unchanged.
+- All gameplay routing, saved-loadout identity, Druid form handling, mounted/skyriding behavior, cooldown/GCD visuals, and secure click routing remain identical to the user-tested 1.0.77 runtime.
+- No SavedVariables migration is required.
+
+## 1.0.78 - Preliminary GRIP-EMS 2.4.0 Compatibility Hardening (superseded by 1.0.79)
+
+- Audited ActionBar Overrides against the published GRIP-EMS 2.4.0 API, keybind, channel-hold, repair, and secure-binding changes.
+- GRIP-EMS API v4 is additive; ActionBar Overrides continues to require API v3 so GRIP-EMS 2.3.7+ remains supported.
+- On GRIP-EMS API v4+, ActionBar Overrides no longer globally replaces `KeybindManager:GetKeybind()` or `ClearKeybind()`. This prevents `/gems keys` from mistaking an ActionBar Override slot assignment for a native GRIP sequence key.
+- The existing GRIP Keybind Tab integration now reads the native key directly when the legacy compatibility hook is not installed, preserving ABO key display and its Clear action without changing GRIP core keybind methods.
+- Made the private `Engine.BuildExecuteString` compatibility wrapper vararg-transparent so future/current GRIP compiler arguments are forwarded unchanged.
+- Preserved the live secure sequence click body when applying the targeted skyriding override patch, so GRIP-EMS 2.4.0 Hold While Channeling / release-at-max logic is not replaced by an older body.
+- Updated reviewed-core metadata to GRIP-EMS v2.4.0.
+- No SavedVariables migration is required.
+
+## 1.0.77 - Saved Talent Loadout Identity Fix
+
+- Fixed per-loadout ActionBar Override profiles still resolving to the same profile when switching saved talent loadouts inside one specialization.
+- Stops using `C_ClassTalents.GetActiveConfigID()` as a saved-loadout identity; that API represents the specialization's shared working talent config and does not change between saved loadouts.
+- Uses `C_ClassTalents.GetLastSelectedSavedConfigID(specID)` as the primary saved-loadout identity, with the GRIP-EMS loadout manager as a compatibility fallback.
+- Validates selected saved-config IDs against the current specialization before using them, preventing stale cross-spec IDs during specialization transitions.
+- Preserves the 1.0.76 saved override routing fix and all secure form, skyriding, cooldown, and combat behavior.
+
+## 1.0.76 - Saved Override Routing Fix
+
+- Fixed a saved ActionBar Override visually showing the newly selected GRIP-EMS sequence while its hotkey could still fire an older GRIP sequence from the native action slot.
+- `Only empty slots` now applies only when creating a new normal/form assignment; an already-saved assignment remains authoritative if the underlying native slot later becomes occupied.
+- Keeps live binding resolution consistent with the existing overlay and prepared normal/skyriding routing paths.
+- Fixes stale old-sequence fallback after sequence reassignment, `/reload`, and per-loadout profile restoration without changing secure combat/form/skyriding behavior.
+
+## 1.0.75 - Per-Loadout Profile Switching Fix
+
+- Restored true per-saved-talent-loadout ActionBar Override profiles on current WoW clients.
+- Added direct handling for `SELECTED_LOADOUT_CHANGED` and `ACTIVE_COMBAT_CONFIG_CHANGED`.
+- GRIP-EMS `LOADOUT_CHANGED` now reconciles the active ABO profile immediately instead of relying only on a coalesced delayed refresh.
+- Switching loadouts now clears the previous loadout's overlay/bindings and loads that loadout's own saved overrides.
+- New overrides are saved into the currently active loadout profile as intended.
+
 ## 1.0.74 - Secure Click Delegate Hotfix
 
 - Fixed the Blizzard `SecureTemplates.lua` `IsForbidden` nil-method error that could occur after the 1.0.73 mounted/skyriding secure overlay transition.
