@@ -2,6 +2,11 @@
 
 A plugin for [GRIP-EMS](https://www.curseforge.com/wow/addons/grip-enhanced-macro-sequencer) that assigns sequences to normal, Druid-form, and skyriding action bars without editing GRIP-EMS itself.
 
+## What's new in 1.0.90
+
+- Bartender4 support for mouse clicks, keybinds, and the extra Retail bars. Inherited bindings preserve priority after skyriding.
+- Retail mouse casting checks the sequence button's secure macro capability rather than the GRIP-EMS version number.
+
 ## What's new in 1.0.86
 
 - Fixed Retail mouse clicks that advanced a sequence without casting. Mouse clicks and keybinds still share the same sequence state.
@@ -11,8 +16,8 @@ A plugin for [GRIP-EMS](https://www.curseforge.com/wow/addons/grip-enhanced-macr
 ## Compatibility
 
 - WoW Retail 12.1.7 and 12.1.5; WoW Forever 1.60.1.
-- Requires GRIP-EMS 2.3.7+ with Plugin/Public API v3. The new direct mouse-click path is enabled for GRIP-EMS 2.4.25 on supported Retail clients. WoW Forever retains its existing click behavior.
-- Mouse and keybind casting were verified in Retail 12.1.7 with GRIP-EMS 2.4.25. The retired-button and drag-release cases passed offline regression tests.
+- Requires GRIP-EMS with Plugin/Public API v3. The Retail mouse fix checks the sequence button, not a GRIP-EMS version number. WoW Forever retains its existing click behavior.
+- Live smoke checks: Bartender4 mouse casting, keybind casting, and the assignment picker in Retail 12.1.7 with GRIP-EMS 2.4.27. Skyriding binding restoration, drag release, and retired buttons were checked offline.
 
 ## Installation and setup
 
@@ -132,3 +137,7 @@ A small compatibility bridge remains in `ActionBarOverrides/Compat.lua` for secu
 - Form Keybinds are intentionally limited to Druids for now.
 - New or changed assignments still require an out-of-combat refresh; saved skyriding routes are preloaded so the supported bar transition itself can occur securely.
 - Action-bar addons outside the explicitly supported providers may still need compatibility testing, especially when they create private secure buttons or custom binding commands.
+
+### Bartender4
+
+Bartender4 is optional. With it enabled, assign sequences on its regular action bars using the same picker or drag-and-drop flow. Both Bartender4 keybinds and inherited Blizzard bindings are recognized. Pet, stance-toggle, and vehicle/exit buttons are not override targets.

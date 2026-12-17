@@ -502,6 +502,9 @@ local ACTION_BAR_PROVIDER_ADDONS = {
 }
 
 local function ScheduleActionBarProviderRefresh(addonName)
+    if ABO.InstallBartenderRefreshHooks and (addonName == "Bartender4" or addonName == "PLAYER_LOGIN") then
+        ABO:InstallBartenderRefreshHooks()
+    end
     if not (C_Timer and C_Timer.After) then
         if ABO.pluginEnabled and ABO.ScheduleRefresh then
             ABO:ScheduleRefresh("actionbar-provider-loaded:" .. tostring(addonName), 0)

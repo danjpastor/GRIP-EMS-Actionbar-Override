@@ -149,7 +149,7 @@ function ABO:EnsureDriver()
                     local key = self:GetAttribute("bindkey"..i)
                     local target = self:GetFrameRef("bindtarget"..i)
                     if key and target then
-                        self:SetBindingClick(false, key, target, "LeftButton")
+                        self:SetBindingClick(self:GetAttribute("bindpriority"..i) == true, key, target, "LeftButton")
                     end
                 end
             end

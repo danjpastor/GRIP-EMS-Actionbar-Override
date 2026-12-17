@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.90
+
+- Preserve priority for inherited Bartender4 keys when restoring the normal bar after skyriding.
+
+## 1.0.89
+
+- Retail mouse casting now checks for the needed GRIP-EMS button capabilities rather than requiring an exact GRIP-EMS version.
+
+## 1.0.88
+
+- Enable the verified Retail mouse-click route for GRIP-EMS 2.4.27. Keyboard routing is unchanged.
+
+## 1.0.87
+
+- Add Bartender4 support for keyboard and mouse assignments on its regular action bars, including Retail bars 13–15. Follow the active action slot and refresh after paging and bar changes.
+
 ## 1.0.86 - Retail click edge cases
 
 - Ignore retired GRIP sequence buttons during the action bar refresh delay.

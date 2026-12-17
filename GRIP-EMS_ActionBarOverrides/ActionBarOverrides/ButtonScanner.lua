@@ -43,9 +43,46 @@ function ABO._getButtonName(btn)
     return btn and btn.GetName and btn:GetName() or nil
 end
 
+local BARTENDER_INHERITED_BINDINGS = {
+    [1] = "ACTIONBUTTON", [3] = "MULTIACTIONBAR3BUTTON",
+    [4] = "MULTIACTIONBAR4BUTTON", [5] = "MULTIACTIONBAR2BUTTON",
+    [6] = "MULTIACTIONBAR1BUTTON", [13] = "MULTIACTIONBAR5BUTTON",
+    [14] = "MULTIACTIONBAR6BUTTON", [15] = "MULTIACTIONBAR7BUTTON",
+}
+local bartenderSlots = setmetatable({}, { __mode = "k" })
+
+local function GetBartenderButtonIndex(name)
+    local id = type(name) == "string" and tonumber(name:match("^BT4Button(%d+)$"))
+    if id and id >= 1 and (id <= 120 or (id >= 145 and id <= 180)) then
+        return id
+    end
+end
+
 function ABO._getButtonSlot(btn)
     if not btn then
         return nil
+    end
+    if GetBartenderButtonIndex(ABO._getButtonName(btn)) then
+        -- LibActionButton stores a different action per state/page; don't use
+        -- a stale display cache or treat custom/vehicle exit actions as slots.
+        if btn.GetAttribute and btn:GetAttribute("statehidden") then
+            return nil
+        end
+        local bar = btn.GetParent and btn:GetParent()
+        if bar and bar.config and bar.config.enabled == false then
+            return nil
+        end
+        if type(btn.GetAction) == "function" then
+            local ok, kind, action = pcall(btn.GetAction, btn)
+            if ok and kind ~= nil then
+                if kind ~= "action" then return nil end
+                local slot = tonumber(action)
+                return slot and slot > 0 and slot or nil
+            end
+        end
+        if btn._state_type and btn._state_type ~= "action" then return nil end
+        local slot = tonumber((btn.GetAttribute and btn:GetAttribute("action")) or btn.action or btn._state_action)
+        return slot and slot > 0 and slot or nil
     end
     local slot = btn.action or btn._state_action or (btn.GetAttribute and btn:GetAttribute("action"))
     return tonumber(slot)
@@ -392,16 +429,18 @@ function ABO._getKnownActionButtonInfo(btnOrName, slot)
         end
     end
 
-    -- Bartender's frame numbering has historically mirrored its action-button
-    -- IDs. Keep its existing click-binding support and provide a best-effort
-    -- canonical identity for profile portability when the mapping is unambiguous.
-    local btIndex = tonumber(name:match("^BT4Button(%d+)$"))
+    -- A BT4 frame ID identifies the physical button, not its current action
+    -- slot. Use the physical ID for existing assignments and inherited keys.
+    local btIndex = GetBartenderButtonIndex(name)
     if btIndex then
-        local page = btIndex <= 12 and "main" or math.floor((btIndex - 1) / 12) + 1
+        local barID = math.floor((btIndex - 1) / 12) + 1
+        local page = barID == 1 and "main" or barID
         local index = ((btIndex - 1) % 12) + 1
+        local inherited = BARTENDER_INHERITED_BINDINGS[barID]
         return {
             provider = "bartender4",
             canonicalID = CanonicalButtonID(page, index),
+            bindingCommand = inherited and (inherited .. index) or nil,
             page = page,
             index = index,
         }
@@ -441,8 +480,13 @@ function ABO._getActiveActionBarProvider()
     if _G.ElvUI_Bar1Button1 and (AddOnIsLoaded("ElvUI") or _G.ElvUI) then
         return "elvui", "ElvUI"
     end
-    if _G.BT4Button1 and AddOnIsLoaded("Bartender4") then
-        return "bartender4", "Bartender4"
+    if AddOnIsLoaded("Bartender4") then
+        -- Bar 1 may be disabled; each configured bar has its own frames.
+        for i = 1, 180 do
+            if GetBartenderButtonIndex("BT4Button" .. i) and _G["BT4Button" .. i] then
+                return "bartender4", "Bartender4"
+            end
+        end
     end
     return "blizzard", "Blizzard"
 end
@@ -462,6 +506,9 @@ function ABO._getBindingCommandsForButton(btn)
         return commands
     end
 
+    if GetBartenderButtonIndex(name) then
+        ABO._addUniqueCommand(commands, seen, "CLICK " .. name .. ":Keybind")
+    end
     ABO._addUniqueCommand(commands, seen, "CLICK " .. name .. ":LeftButton")
     ABO._addUniqueCommand(commands, seen, "CLICK " .. name .. ":AnyDown")
     ABO._addUniqueCommand(commands, seen, "CLICK " .. name .. ":AnyUp")
@@ -522,6 +569,7 @@ function ABO._addButton(results, seenFrames, btn, providerID)
         return
     end
     local knownInfo = ABO._getKnownActionButtonInfo(btn, slot)
+    if providerID == "bartender4" then bartenderSlots[btn] = slot end
     seenFrames[name] = true
     results[#results + 1] = {
         frame = btn,
@@ -557,10 +605,55 @@ local function ScanEllesmereButtons(results, seenFrames)
 end
 
 local function ScanBartenderButtons(results, seenFrames)
-    -- Retain the existing supported range. Bartender creates only the frames the
-    -- user configured, so missing IDs are harmless.
-    for i = 1, 120 do
-        ABO._addButton(results, seenFrames, _G["BT4Button" .. i], "bartender4")
+    -- Regular bars 1-10 and the three additional Retail bars 13-15.
+    for bar = 1, 15 do
+        if bar <= 10 or bar >= 13 then
+            for i = (bar - 1) * 12 + 1, bar * 12 do
+                ABO._addButton(results, seenFrames, _G["BT4Button" .. i], "bartender4")
+            end
+        end
+    end
+end
+
+function ABO:InstallBartenderRefreshHooks()
+    if not AddOnIsLoaded("Bartender4") then return end
+
+    local function refresh()
+        if self.pluginEnabled and self.ScheduleRefresh then
+            self:ScheduleRefresh("bartender4", 0.05)
+        end
+    end
+
+    local bt = _G.Bartender4
+    if bt and hooksecurefunc and not self._bartenderLayoutHooks then
+        local ok, bars = pcall(bt.GetModule, bt, "ActionBars", true)
+        if ok and bars then
+            self._bartenderLayoutHooks = true
+            for _, method in ipairs({ "EnableBar", "DisableBar", "ReassignBindings", "ApplyConfig" }) do
+                if type(bars[method]) == "function" then
+                    hooksecurefunc(bars, method, refresh)
+                end
+            end
+            if bt.ActionBar and type(bt.ActionBar.UpdateButtons) == "function" then
+                hooksecurefunc(bt.ActionBar, "UpdateButtons", refresh)
+            end
+        end
+    end
+
+    -- LAB reports normal cooldown/visual redraws too. Only queue work when the
+    -- effective slot on a Bartender button actually changes.
+    if not self._bartenderSlotCallback then
+        local lab = LibStub("LibActionButton-1.0", true)
+        if lab and lab.RegisterCallback then
+            lab.RegisterCallback(self, "OnButtonUpdate", function(_, button)
+                if not GetBartenderButtonIndex(ABO._getButtonName(button)) then return end
+                local slot = ABO._getButtonSlot(button) or 0
+                local old = bartenderSlots[button]
+                bartenderSlots[button] = slot
+                if old ~= nil and old ~= slot then refresh() end
+            end)
+            self._bartenderSlotCallback = true
+        end
     end
 end
 

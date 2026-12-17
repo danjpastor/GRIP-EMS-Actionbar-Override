@@ -1570,11 +1570,11 @@ local MOUSE_POST = [=[
 
 function ABO._prepareRetailMouseStep(route, key, target)
     local _, _, _, interface = GetBuildInfo()
-    local metadata = C_AddOns and C_AddOns.GetAddOnMetadata
-    local version = metadata and metadata("GRIP-EMS", "Version")
+    -- This is a Retail click-transport workaround, not a GRIP version check.
+    -- Use it only when GRIP exposes a live secure macro target and a click body.
     if not (interface and interface >= 120007 and interface < 130000
-        and (version == "v2.4.25" or version == "2.4.25")
-        and route and target and route.WrapScript and route.SetFrameRef and target.SetAttribute) then
+        and route and target and route.WrapScript and route.SetFrameRef and route.RegisterForClicks
+        and target.SetAttribute and target.GetAttribute and target:GetAttribute("type") == "macro") then
         return false
     end
     local body = target._emsClickBody
@@ -1587,19 +1587,22 @@ function ABO._prepareRetailMouseStep(route, key, target)
         local entry = ems and ems.Engine and ems.Engine.sequences and ems.Engine.sequences[target.seqName]
         body = entry and entry.button and entry.button._emsClickBody
     end
-    if type(body) ~= "string" or body == "" then return false end
-    if not route._aboMouseWrapped then
-        local ok = pcall(route.WrapScript, route, route, "OnClick", MOUSE_PRE, MOUSE_POST)
-        if not ok then return false end
-        route:RegisterForClicks("AnyDown", "LeftButtonUp")
-        route._aboMouseWrapped = true
-    end
+    if type(body) ~= "string" or not body:find("%S") then return false end
     local step = "local button, down = ...\n" .. body
     if target._aboMouseBody ~= step then
-        target:SetAttribute(MOUSE_STEP, step)
+        if not pcall(target.SetAttribute, target, MOUSE_STEP, step) then return false end
         target._aboMouseBody = step
     end
-    route:SetFrameRef(key, target)
+    if not pcall(route.SetFrameRef, route, key, target) then return false end
+    if not route._aboMouseWrapped then
+        if not pcall(route.RegisterForClicks, route, "AnyDown", "LeftButtonUp") then return false end
+        local ok = pcall(route.WrapScript, route, route, "OnClick", MOUSE_PRE, MOUSE_POST)
+        if not ok then
+            pcall(route.RegisterForClicks, route, "AnyDown")
+            return false
+        end
+        route._aboMouseWrapped = true
+    end
     return true
 end
 

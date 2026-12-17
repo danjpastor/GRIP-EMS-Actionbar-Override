@@ -18,6 +18,7 @@ function ABO._writeMatrixToDriver(list)
     driver:SetAttribute("bindcount", #list)
     for i, entry in ipairs(list) do
         driver:SetAttribute("bindkey" .. i, entry.key)
+        driver:SetAttribute("bindpriority" .. i, entry.bartenderInherited and true or nil)
         SecureHandlerSetFrameRef(driver, "bindtarget" .. i, entry.target)
     end
 end
@@ -513,7 +514,7 @@ function ABO._applyDriverNow()
                 local key = self:GetAttribute("bindkey"..i)
                 local target = self:GetFrameRef("bindtarget"..i)
                 if key and target then
-                    self:SetBindingClick(false, key, target, "LeftButton")
+                    self:SetBindingClick(self:GetAttribute("bindpriority"..i) == true, key, target, "LeftButton")
                 end
             end
         end
@@ -612,6 +613,17 @@ end
 -- an out-of-combat mounted refresh cannot replace the dormant normal routes
 -- with the skyriding page. The secure skyriding driver then releases back to
 -- these prepared routes immediately after an in-combat dismount.
+local function GetBartenderInheritedKeys(btn)
+    local known = btn and ABO._getKnownActionButtonInfo(btn)
+    if not (known and known.provider == "bartender4" and known.bindingCommand) then
+        return nil
+    end
+    local keys = {}
+    -- Bartender uses a non-priority override for inherited Blizzard bindings.
+    ABO._addKeysForCommand({}, keys, known.bindingCommand)
+    return keys
+end
+
 function ABO:BuildPreparedNormalContextMatrix()
     local sv = ABO._ensureSV()
     local list, seen = {}, {}
@@ -624,7 +636,7 @@ function ABO:BuildPreparedNormalContextMatrix()
     local d = ABO:GetDefaults()
     local activeButtons = ABO:GetActionButtons()
 
-    local function addClick(key, target, assignment, generatedVariant)
+    local function addClick(key, target, assignment, generatedVariant, bartenderInherited)
         if not (key and target and target.GetName) or explicit[key] or seen[key] then
             return
         end
@@ -636,6 +648,7 @@ function ABO:BuildPreparedNormalContextMatrix()
             slot = assignment.slot,
             source = "assigned",
             generatedVariant = generatedVariant and true or false,
+            bartenderInherited = bartenderInherited,
         }
     end
 
@@ -650,6 +663,7 @@ function ABO:BuildPreparedNormalContextMatrix()
                 local buttonName = assignment.buttonName or parsedName
                 local btn = info and info.frame or (buttonName and _G[buttonName] or nil)
                 local keys = btn and ABO._getKeysForButton(btn) or {}
+                local inheritedKeys = GetBartenderInheritedKeys(btn)
                 if #keys == 0 and assignment.keybind then
                     keys = { assignment.keybind }
                 end
@@ -657,12 +671,12 @@ function ABO:BuildPreparedNormalContextMatrix()
                 if assignment.variantIdx then
                     local target = ABO._resolveSequenceButton(assignment.seqName, assignment.variantIdx)
                     for _, key in ipairs(keys) do
-                        addClick(key, target, assignment, false)
+                        addClick(key, target, assignment, false, inheritedKeys and inheritedKeys[key])
                     end
                 else
                     local buttons = ABO._getVariantButtonMap(assignment.seqName)
                     for _, key in ipairs(keys) do
-                        addClick(key, buttons.plain, assignment, false)
+                        addClick(key, buttons.plain, assignment, false, inheritedKeys and inheritedKeys[key])
                     end
                     if sv.includeVariants then
                         for _, mod in ipairs(d.VARIANT_MODIFIERS or {}) do
@@ -706,7 +720,7 @@ function ABO:BuildMatrix()
     local directSeen, generatedSeen = {}, {}
     local stats = { slots = 0, keys = 0, skippedExplicit = 0, noKey = 0, assigned = 0, macro = 0 }
 
-    local function addEntry(bucket, seen, key, target, seqName, slot, generatedVariant, source)
+    local function addEntry(bucket, seen, key, target, seqName, slot, generatedVariant, source, bartenderInherited)
         if not (key and target and target.GetName) then
             return
         end
@@ -725,6 +739,7 @@ function ABO:BuildMatrix()
             slot = slot,
             source = source,
             generatedVariant = generatedVariant and true or false,
+            bartenderInherited = bartenderInherited,
         }
     end
 
@@ -732,6 +747,7 @@ function ABO:BuildMatrix()
         local resolved = ABO._resolveAssignedOverride(info.frame, info.slot) or ABO._resolveSequenceFromActionSlot(info.slot)
         if resolved then
             local keys = ABO._getKeysForButton(info.frame)
+            local inheritedKeys = GetBartenderInheritedKeys(info.frame)
             if #keys == 0 then
                 stats.noKey = stats.noKey + 1
             else
@@ -746,14 +762,14 @@ function ABO:BuildMatrix()
                     local target = ABO._resolveSequenceButton(resolved.seqName, resolved.variantIdx)
                     if target then
                         for _, key in ipairs(keys) do
-                            addEntry(direct, directSeen, key, target, resolved.seqName, info.slot, false, resolved.source)
+                            addEntry(direct, directSeen, key, target, resolved.seqName, info.slot, false, resolved.source, inheritedKeys and inheritedKeys[key])
                         end
                     end
                 else
                     local plainTarget = buttons.plain
                     if plainTarget then
                         for _, key in ipairs(keys) do
-                            addEntry(direct, directSeen, key, plainTarget, resolved.seqName, info.slot, false, resolved.source)
+                            addEntry(direct, directSeen, key, plainTarget, resolved.seqName, info.slot, false, resolved.source, inheritedKeys and inheritedKeys[key])
                         end
                     end
                     if sv.includeVariants then
